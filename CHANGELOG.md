@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- AB#9861 Fix: `runtime.runtimeEntities` without `ckId` (or with `ckId: null`) is refused before any database read
+  with `INVALID_ARGUMENT` and `extensions.argument` = `ckId`, instead of `ASSET1002` with an `ArgumentNullException`
+  from the secret attribute guard. A query without type is not supported; the argument stays nullable in the schema.
+  The guard itself passes a missing type on like an unknown one instead of throwing. Docs `docs/runtime-queries.md`.
 - AB#10108 Fix (security): `ImportRt` passes the caller's roles (from the token, the same mapping as the export caller)
   with the import job (`ImportRtCommandRequest.InitiatedByRoleNames`), so the import applies the caller's
   data-permission write rules: a type the caller may not write, and under an owned-only grant a foreign record or a
