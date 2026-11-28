@@ -189,7 +189,8 @@ public class ReleasedDocumentLockGraphQlTests
         var rtId = await CreateInvoiceAsync("Released");
         AssertLocked(await UpdateAsync(rtId), rtId, "update");
         var denied = await Database.GetCollection<BsonDocument>("RtEntity_SystemDocumentAuditEntry")
-            .Find(new BsonDocument("attributes.documentRtId", rtId))
+            // Action 2 = Denied: creating the released invoice also stored its Release entry (action 0).
+            .Find(new BsonDocument { ["attributes.documentRtId"] = rtId, ["attributes.action"] = 2 })
             .FirstOrDefaultAsync(TestContext.Current.CancellationToken);
         denied.Should().NotBeNull("the refused update leaves a Denied entry");
 

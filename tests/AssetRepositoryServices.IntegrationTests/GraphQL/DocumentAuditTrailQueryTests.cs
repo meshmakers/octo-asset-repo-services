@@ -119,4 +119,13 @@ public class DocumentAuditTrailQueryTests
         _fixture.SerializeGraphQl(hidden).Should().Be(_fixture.SerializeGraphQl(missing));
         Entries(await TrailAsync(document, Reader)).Should().ContainSingle();
     }
+
+    [Fact]
+    public async Task EntriesOfADocumentThatDoesNotExist_AnswerAnEmptyList_AlsoForAnUnrestrictedReader()
+    {
+        var gone = ObjectId.GenerateNewId().ToString();
+        await StoreEntryAsync(gone, 0, DateTime.UtcNow, "RE-2026-00003");
+
+        Entries(await TrailAsync(gone, Reader)).Should().BeEmpty();
+    }
 }

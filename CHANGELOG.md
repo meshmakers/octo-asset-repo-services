@@ -3,7 +3,8 @@
 ## Unreleased
 
 - AB#9760 New: the engine's released-document refusals answer their stable code on GraphQL instead of the generic data
-  store error `ASSET1001`: `RELEASED_DOCUMENT_LOCKED` (message 168; `extensions.messageNumber`, `rtId`, `ckTypeId`,
+  store error `ASSET1001`: `RELEASED_DOCUMENT_LOCKED` (message 168, or 174 when the caller supplies the number on a range that numbers on
+  release; `extensions.messageNumber`, `rtId`, `ckTypeId`,
   `operation`, `numberRange` and `items` with every refused document and the names of what it would change),
   `STORNO_REFUSED` (169 to 172) and `DOCUMENT_AUDIT_ENTRY_APPEND_ONLY` (173), both with `messageNumber` and `items`.
   The whole mutation is rejected and nothing is written. REST writes go through the asynchronous `Models/ImportRt` job;
@@ -23,7 +24,8 @@
   the document); for a document the caller may not read, or that does not exist, the answer is the same empty list.
   Read-only; the engine refuses every API write of an entry. The field is absent on a tenant whose System model has no
   audit entry type. Needs the engine packages of the same change. Code: `DocumentAuditTrailQueryField`. Tests:
-  `DocumentAuditTrailQueryTests` (two users). Docs: `docs/runtime-queries.md`.
+  `DocumentAuditTrailQueryTests` (two users; entries whose document no longer exists answer the empty list also for an
+  unrestricted reader). Docs: `docs/runtime-queries.md`.
 - AB#6054 Test: an agent token (scope `octo_agent`) of the route's own tenant gets `403 AgentTokenNotAccepted` on GraphQL
   queries and mutations and on REST in every mode of the tenant gate, also on a REST action whose scope policy
   (`TenantAssetApiReadOnlyPolicy`) refuses it first (`TenantGatePipelineTests`, with the production policies and result

@@ -90,12 +90,25 @@ internal static class DocumentAuditTrailQueryField
                     return Array.Empty<RtEntityDto>();
                 }
 
-                var verdict = await evaluator.EvaluateAsync(repository, caller,
-                    new RtEntityId(new RtCkId<CkTypeId>(documentType), documentRtId), RtDataAction.Read,
+                var documentId = new RtEntityId(new RtCkId<CkTypeId>(documentType), documentRtId);
+                var verdict = await evaluator.EvaluateAsync(repository, caller, documentId, RtDataAction.Read,
                     cancellationToken: context.CancellationToken).ConfigureAwait(false);
                 if (!verdict.IsAllowed)
                 {
                     // NotVisible (also a missing document): exactly the answer for a document without a trail.
+                    return Array.Empty<RtEntityDto>();
+                }
+
+                // A caller without a restricting read policy is allowed without the document being loaded: entries
+                // that outlive their document must still answer like a missing document.
+                RtEntity? document;
+                using (var session = await repository.GetSessionAsync().ConfigureAwait(false))
+                {
+                    document = await repository.GetRtEntityByRtIdAsync(session, documentId).ConfigureAwait(false);
+                }
+
+                if (document == null)
+                {
                     return Array.Empty<RtEntityDto>();
                 }
             }

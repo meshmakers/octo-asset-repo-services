@@ -40,7 +40,7 @@ implements no lock of its own: it maps the engine's exceptions to the error cont
 
 | Engine exception | Code (`extensions.code`) | Message numbers | Extensions |
 |---|---|---|---|
-| `ReleasedDocumentLockedException` | `RELEASED_DOCUMENT_LOCKED` | 168 | `messageNumber`, the first document's `rtId`, `ckTypeId`, `operation` (`update`, `replace`, `insert`, `delete`, `association`) and `numberRange`; `items` with `rtId`, `ckTypeId`, `operation`, `changes` (attribute names, never values), `state` and `numberRange` per refused document |
+| `ReleasedDocumentLockedException` | `RELEASED_DOCUMENT_LOCKED` | 168 (a write to a released document), 174 (the caller supplies the number on a range that numbers on release) | `messageNumber`, the first document's `rtId`, `ckTypeId`, `operation` (`update`, `replace`, `insert`, `delete`, `association`) and `numberRange`; `items` with `rtId`, `ckTypeId`, `operation`, `changes` (attribute names, never values), `state` and `numberRange` per refused document |
 | `StornoRefusedException` | `STORNO_REFUSED` | 169 to 172 | `messageNumber` of the first refusal; `items` with `messageNumber`, `location` (`{ckTypeId}@{rtId}`) and `message` |
 | `DocumentAuditEntryAppendOnlyException` | `DOCUMENT_AUDIT_ENTRY_APPEND_ONLY` | 173 | as `STORNO_REFUSED` |
 
