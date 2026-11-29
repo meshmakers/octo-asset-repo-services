@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- AB#9350 Docs: `docs/stream-data-management.md` narrows "the guard's WARN line is the only line at Warning or above" to the
+  controller and the guard, names the engine's activation Error line (no archive id since octo-construction-kit-engine
+  AB#9350) and the audit recorder's Error line (no target id) as what remains, states that a `resultType` outside the enum
+  is refused by model binding before the action runs (new test
+  `ArchiveMethodFacadeHttpTests.AResultTypeOutsideTheEnum_IsRefusedByModelBinding_400_AndAddsNothing`), that every
+  `InvalidOperationException` of a column change answers `400` / `STREAMDATA_ERROR`, and that uploads and downloads of
+  archive data and dumps (octo-bot-services tus and job endpoints) stay REST, out of scope of the Archive methods (AB#5702).
+  No behaviour change.
 - AB#6054 Test: an agent token (scope `octo_agent`) of the route's own tenant gets `403 AgentTokenNotAccepted` on GraphQL
   queries and mutations and on REST in every mode of the tenant gate, also on a REST action whose scope policy
   (`TenantAssetApiReadOnlyPolicy`) refuses it first (`TenantGatePipelineTests`, with the production policies and result
@@ -111,8 +119,11 @@
   `ArchiveMethodFallbackGuard` (AB#9337). **Changed answers:** a token of another tenant is `403` / `METHOD_FORBIDDEN`
   (`tenant-not-allowed`) and a caller whose data permission refuses the archive `403` / `METHOD_FORBIDDEN` (`data-permission`),
   on both paths - before, these endpoints had neither check; update, retry and repair of an unknown computed column answer
-  `400` with the engine message on both paths (update answered an unhandled `500` before); a `resultType` number outside the
-  enum on add is `400` problem details `METHOD_VALIDATION_FAILED` instead of an engine error; on the method path a change that
+  `400` with the engine message on both paths (update answered an unhandled `500` before); a `resultType` value outside the
+  enum on add is refused over HTTP by model binding (`400` validation problem details for `resultType`, as before; the
+  method's own `METHOD_VALIDATION_FAILED` answers only a caller of the method itself); every `InvalidOperationException` of
+  the engine's column change (the known case is an unknown computed column) is `400` / `STREAMDATA_ERROR` with its message on
+  both paths; on the method path a change that
   takes longer than the methods' 60 s limit answers `504` / `METHOD_TIMEOUT` while it keeps running (the direct call had no
   limit). The old WARN line with the archive
   id and the engine message of an engine refusal is gone (Debug with the exception type; the guard's WARN line on the

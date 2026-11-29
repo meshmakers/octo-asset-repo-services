@@ -75,7 +75,7 @@ Time-series data support (`StreamData/`):
 
     | REST | Method | Parameters | Success | Differences |
     |---|---|---|---|---|
-    | `POST archives/{id}/computed-columns?name=&formula=&resultType=&indexed=` | `System.StreamData/Archive.AddComputedColumn-1` | `name`, `formula`, `resultType` (by member name, `ArchiveColumnChanges.ResultTypeOf`), `indexed` (default `true`) | `204` | none for valid input; a `resultType` number outside the enum is `400` problem details `METHOD_VALIDATION_FAILED` (field `resultType`) instead of an engine error |
+    | `POST archives/{id}/computed-columns?name=&formula=&resultType=&indexed=` | `System.StreamData/Archive.AddComputedColumn-1` | `name`, `formula`, `resultType` (by member name, `ArchiveColumnChanges.ResultTypeOf`), `indexed` (default `true`) | `204` | none for valid input; a `resultType` value outside the enum never reaches the action over HTTP: model binding refuses it and `[ApiController]` answers `400` validation problem details for `resultType` (no `code`), on both paths, as before; the method's own check (`400` `METHOD_VALIDATION_FAILED`, field `resultType`) answers only a caller of the method itself |
     | `POST archives/{id}/columns?path=&indexed=` | `System.StreamData/Archive.AddColumn-1` | `path`, `indexed` (default `false`) | `204` | none; a path that reaches a Hidden attribute stays `400` with the engine message |
     | `DELETE archives/{id}/computed-columns/{name}` | `System.StreamData/Archive.RemoveComputedColumn-1` | `name` | `204` | none (an unknown column stays a no-op `204`) |
     | `PUT archives/{id}/computed-columns/{name}?formula=` | `System.StreamData/Archive.UpdateComputedColumnFormula-1` | `name`, `formula` | `204` | an unknown column: `400` with the engine message instead of an unhandled `500` |
@@ -91,8 +91,9 @@ Time-series data support (`StreamData/`):
     `METHOD_TARGET_NOT_FOUND` `400` with the not-found message, `STREAMDATA_NOT_ENABLED` `400` with the endpoint's message;
     `METHOD_FORBIDDEN` `403` problem details (a token of another tenant with reason `tenant-not-allowed`, a caller without
     the role behind the REST policy, a data permission that refuses the archive - new, the direct call had none). The handler
-    turns the engine's plain refusal of an unknown computed column into `STREAMDATA_ERROR`; the fallback's direct call does the
-    same (`ArchiveColumnChanges.RefusingUnknownColumnsAsync`), so both paths answer `400`. With the switch off, or in a tenant
+    turns every `InvalidOperationException` of the engine's column change into `STREAMDATA_ERROR` with its message (the
+    known case is the engine's plain refusal of an unknown computed column); the fallback's direct call does the same
+    (`ArchiveColumnChanges.RefusingUnknownColumnsAsync`), so both paths answer `400` with that message. With the switch off, or in a tenant
     whose System.StreamData is older than 1.28.0, the endpoints keep their direct call behind the fallback guard (below). The
     deprecated GraphQL column mutations are unchanged (they still call the engine directly). Data access beyond the
     target archive: none - the methods read and change only the target archive, its CrateDB table and its recompute jobs. Tests:
@@ -138,6 +139,11 @@ Time-series data support (`StreamData/`):
     `insertTimeRange` (data plane), the reads `rollups`, `coverage`, `recompute-jobs`, and `rollups/validate`,
     `POST rollups/repair`, `GET rollups/repair/{requestId}` (tenant-wide diagnostics with a queued repair request). The
     deprecated `streamData` GraphQL mutations keep their `@deprecated` reason naming the method; they get no HTTP headers.
+    **Uploads and downloads stay REST (out of scope of the Archive methods):** the file transfer of archive data and dumps
+    runs in octo-bot-services and is not part of this migration - the tus upload endpoint `{tenantId}/v1/tus-upload`, the
+    job endpoints `export-archive-data`, `import-archive-data-from-upload`, `dump-repository`, `restore-from-upload` and the
+    job `download` (the export, import, dump and restore operations themselves are `System.Bot` `TenantRepository` methods,
+    `docs/method-gateway.md`). They get no deprecation attribute here.
     A new facade endpoint gets the attribute and goes into the endpoint list of the test. Test:
     `IntegrationTests/StreamData/StreamDataRestDeprecationTests`, a TestServer with the real controllers, policies and the
     registrations of the service (`AddObservability()`, `AddOctoApiVersioningAndDocumentation()`): headers with and without the
@@ -166,8 +172,12 @@ Time-series data support (`StreamData/`):
     refusal, `CALLER_CANCELLED` or `METHOD_HANDLER_FAILED`; no handler instance. And it logs **one WARN line**
     `<operation> in tenant <tenant> ran on the fallback of <method id> (<reason>), invocation <id>: <outcome>` with the reason
     `switch-off`, `method-not-declared` or `not-routed`; never the target id, parameters, user or token. That WARN line is the
-    only line at Warning or above for the call: when the engine refuses it (`400`), the endpoint logs the refusal at Debug
-    with the exception type only; the target id and the engine message stay in the body of the answer. **Strict audit**
+    only line of the controller and the guard at Warning or above for the call: when the engine refuses it (`400`), the endpoint
+    logs the refusal at Debug with the exception type only; the target id and the engine message stay in the body of the
+    answer. Below the controller, a failed table provisioning on activate or retry logs an engine Error line without the
+    archive id or the engine message (octo-construction-kit-engine `docs/archive-lifecycle-logging.md`, AB#9350; the method
+    path writes the same line). The remaining exception is the audit recorder: when the audit event cannot be written it
+    logs an Error line with method id, invocation id, tenant and outcome and the store's exception, no target id. **Strict audit**
     (`Methods:Audit:FailCallOnAuditFailure`, or the tenant in `FailCallOnAuditFailureTenants`): when the audit event of a call
     that ran cannot be written, the answer is `METHOD_OUTCOME_UNKNOWN` (REST `500` problem details, the mutation's error),
     the answer of the method path's audit filter - for a call that succeeded and for an engine refusal (the method handler
