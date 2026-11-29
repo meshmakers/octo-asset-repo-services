@@ -260,7 +260,7 @@ public class ModelsController : ControllerBase
     ///     from the file (AB#6392). Entities of CK types with a <c>writeAccess</c> block (AB#8574) are refused (the job
     ///     fails, nothing written) unless the caller's principal kind is admitted; the kind is derived from the token
     ///     (AB#8705: user token Interactive, client-credentials and delegated tokens Client). The caller's roles travel
-    ///     with the job (AB#10108): the import applies the caller's data-permission write rules, so entities of a type
+    ///     with the job: the import applies the caller's data-permission write rules, so entities of a type
     ///     the caller may not write, and under an owned-only grant records of another owner or another owner value, are
     ///     refused (the job fails, nothing written).
     /// </returns>
@@ -299,7 +299,7 @@ public class ModelsController : ControllerBase
 
             var cacheKey = await AddFileToCache(tenantId, file);
             // AB#8705: the principal kind (person or client) travels along, so types with a writeAccess block
-            // (AB#8574) admit or refuse the import by it. AB#10108: so do the caller's roles (the same mapping as the
+            // (AB#8574) admit or refuse the import by it. So do the caller's roles (the same mapping as the
             // export caller), so the job applies the caller's data-permission write rules to the import.
             var args = new ImportRtCommandRequest(tenantId, insertStrategy, cacheKey)
             {

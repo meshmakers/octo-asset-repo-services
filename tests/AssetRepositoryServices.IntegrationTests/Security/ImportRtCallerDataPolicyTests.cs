@@ -15,13 +15,15 @@ using Helpers = Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Helpers;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Security;
 
 /// <summary>
-///     AB#10108 end to end: the ImportRt user path applies the caller's data-permission write rules. Real engine, real
+///     End to end: the ImportRt user path applies the caller's data-permission write rules. Real engine, real
 ///     MongoDB (the stored records are read with the repository's raw multi-id read), the data policies of
 ///     <see cref="MethodDataPermissionGraphQlTestFixture" /> on <c>AccessTestAccount</c> (owner = <c>RtCreatedBy</c>).
 ///     The caller context is built exactly as the controller and the job build it: subject, principal kind and roles from
-///     the token (<see cref="Helpers.GetSecurityContext(ClaimsPrincipal?)" />). An owner-scoped writer cannot import a record
-///     with a foreign owner nor take over a foreign record, a caller without a Write grant cannot import the type, an
-///     import without roles fails closed; an owner-scoped writer imports its own records.
+///     the token (<see cref="Helpers.GetSecurityContext(ClaimsPrincipal?)" />). Covered here: an owner-scoped writer
+///     cannot take over a foreign stored record (an upsert of its id), a caller without a Write grant cannot import the
+///     type, an import without roles fails closed, an owner-scoped writer imports and updates its own records. The
+///     runtime model has no <c>rtCreatedBy</c>, so a foreign owner value on an insert (message 10106) needs a type with a
+///     declared owner attribute; the engine's <c>ImportRtModelCommandDataPolicyTests</c> cover it.
 /// </summary>
 [Collection(MethodDataPermissionCollection.Name)]
 public class ImportRtCallerDataPolicyTests

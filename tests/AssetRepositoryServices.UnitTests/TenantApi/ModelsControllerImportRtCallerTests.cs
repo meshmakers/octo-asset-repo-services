@@ -89,7 +89,7 @@ public class ModelsControllerImportRtCallerTests
     [Fact]
     public async Task ImportRt_PassesTheCallersRolesToTheCommand()
     {
-        // AB#10108: the job applies the caller's data-permission write rules, so the roles travel with it.
+        // The job applies the caller's data-permission write rules, so the roles travel with it.
         SignIn(new Claim("sub", "user-sub-1"), new Claim("role", "NoteOwner"), new Claim(ClaimTypes.Role, "Analyst"));
 
         await ImportAsync();
