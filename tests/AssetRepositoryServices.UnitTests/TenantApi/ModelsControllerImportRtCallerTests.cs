@@ -87,6 +87,37 @@ public class ModelsControllerImportRtCallerTests
     }
 
     [Fact]
+    public async Task ImportRt_PassesTheCallersRolesToTheCommand()
+    {
+        // AB#10108: the job applies the caller's data-permission write rules, so the roles travel with it.
+        SignIn(new Claim("sub", "user-sub-1"), new Claim("role", "NoteOwner"), new Claim(ClaimTypes.Role, "Analyst"));
+
+        await ImportAsync();
+
+        A.CallTo(() => _importRtCommandClient.GetResponse<JobCreatedResponse>(
+                A<ImportRtCommandRequest>.That.Matches(r =>
+                    r.InitiatedByRoleNames != null && r.InitiatedByRoleNames.Count == 2 &&
+                    r.InitiatedByRoleNames.Contains("NoteOwner") && r.InitiatedByRoleNames.Contains("Analyst"))))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData("sub")]
+    [InlineData("client_id")]
+    public async Task ImportRt_CallerWithoutRoles_SendsAnEmptyRoleList_NotNull(string subjectClaim)
+    {
+        // An empty list is a caller without roles; null would mean "producer passes no roles".
+        SignIn(new Claim(subjectClaim, "caller-1"));
+
+        await ImportAsync();
+
+        A.CallTo(() => _importRtCommandClient.GetResponse<JobCreatedResponse>(
+                A<ImportRtCommandRequest>.That.Matches(r =>
+                    r.InitiatedByRoleNames != null && r.InitiatedByRoleNames.Count == 0)))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
     public async Task ImportRt_ClientCredentialsToken_UsesTheClientIdAsSubject()
     {
         SignIn(new Claim("client_id", "pipeline-client"));
