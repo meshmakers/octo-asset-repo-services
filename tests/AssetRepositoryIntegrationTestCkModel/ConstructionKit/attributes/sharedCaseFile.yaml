@@ -4,3 +4,8 @@ attributes:
   - id: CaseFileOwnerUserIds
     valueType: StringArray
     description: "Subject ids of the users who own the case file"
+  # AB#9436: a document of the case file; its large binary carries the case file's entity id, so the download is
+  # judged by the case file's owner set (LargeBinariesController)
+  - id: CaseFileDocument
+    valueType: BinaryLinked
+    description: "Document of the case file"

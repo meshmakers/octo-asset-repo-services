@@ -2,7 +2,14 @@ using System.Security.Claims;
 using FluentAssertions;
 using GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.Files;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
+using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -156,5 +163,56 @@ public class OwnerSetDataPermissionTests
         var coOwner = await ReviewAsync(shared, Therapist(T2));
         coOwner.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(coOwner));
         _fixture.Dispatcher.Requests.Should().ContainSingle().Which.TargetRtId.Should().Be(shared);
+    }
+
+    // ---- Abuse case 9: large binary download, judged by the owning record's owner set ----
+
+    [Fact]
+    public async Task LargeBinaryDownload_OfASharedRecord_PassesForACoOwner_AndIsNotFoundForAnotherTherapist()
+    {
+        var created = await _fixture.ExecuteGraphQlAsync($$"""
+            mutation ($entities: [AssetRepositoryIntegrationTestSharedCaseFileInput!]!) { runtime { {{Field}} {
+              create(entities: $entities) { rtId document { binaryId } }
+            } } }
+            """, global::System.Text.Json.JsonSerializer.Serialize(new
+        {
+            entities = new[]
+            {
+                new
+                {
+                    name = $"case-{Guid.NewGuid():N}", ownerUserIds = new[] { T1, T2 },
+                    document = new byte[] { 0x25, 0x50, 0x44, 0x46 }
+                }
+            }
+        }), user: FrontDesk);
+        var json = _fixture.SerializeGraphQl(created);
+        created.Errors.Should().BeNullOrEmpty(json);
+        var binaryId = JObject.Parse(json).SelectToken($"data.runtime.{Field}.create[0].document.binaryId")!
+            .Value<string>()!;
+
+        var coOwner = await BinariesController(Therapist(T2)).Get(binaryId);
+        coOwner.Should().BeOfType<FileStreamResult>("a co-owner listed in the owner set may download the document");
+        await ((FileStreamResult)coOwner).FileStream.DisposeAsync();
+
+        var stranger = await BinariesController(Therapist(T3)).Get(binaryId);
+        stranger.Should().BeOfType<NotFoundObjectResult>("a therapist outside the owner set must not learn it exists");
+
+        var frontDesk = await BinariesController(FrontDesk).Get(binaryId);
+        frontDesk.Should().BeOfType<FileStreamResult>();
+        await ((FileStreamResult)frontDesk).FileStream.DisposeAsync();
+    }
+
+    private LargeBinariesController BinariesController(ClaimsPrincipal user)
+    {
+        var http = new DefaultHttpContext { User = user, RequestServices = _fixture.Provider! };
+        http.Request.RouteValues["tenantId"] = _fixture.GetSystemContext().TenantId;
+        return new LargeBinariesController(_fixture.GetService<IOctoService>(),
+            _fixture.GetService<IDataPermissionResolver>(),
+            _fixture.GetService<Meshmakers.Octo.ConstructionKit.Contracts.Services.ICkCacheService>(),
+            Options.Create(new FilesOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<LargeBinariesController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = http }
+        };
     }
 }

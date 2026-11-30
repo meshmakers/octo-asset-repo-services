@@ -13,6 +13,9 @@ types:
     - id: ${this}/CaseFileOwnerUserIds
       name: OwnerUserIds
       isOptional: true
+    - id: ${this}/CaseFileDocument
+      name: Document
+      isOptional: true
   methods:
     - methodId: Review-1
       description: "Instance method on a case file; the gateway checks the target against the owner set first."
