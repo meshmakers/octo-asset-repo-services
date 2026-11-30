@@ -27,15 +27,29 @@ public class MethodDataPermissionGraphQlTestFixture : MethodGatewayGraphQlTestFi
     /// <summary>Write on the caller's own accounts only.</summary>
     public const string WriteOwnRole = "AcctWriteOwn";
 
+    /// <summary>AB#9436: the case file type with an owner set (StringArray owner attribute).</summary>
+    public const string CaseFileCkTypeId = "AssetRepositoryIntegrationTest/SharedCaseFile";
+
+    /// <summary>Read and write on the case files whose owner set lists the caller.</summary>
+    public const string CaseOwnRole = "CaseOwn";
+
+    /// <summary>Read and write on every case file.</summary>
+    public const string CaseAllRole = "CaseAll";
+
     public MethodDataPermissionGraphQlTestFixture()
     {
         var types = new HashSet<string> { CkTypeId };
+        var caseTypes = new HashSet<string> { CaseFileCkTypeId };
         var table = new RtDataPolicyTable(
         [
             Rule("acct-write-all", RtDataAction.Write, ownedOnly: false, WriteAllRole),
             Rule("acct-read-all", RtDataAction.Read, ownedOnly: false, ReadAllRole),
             Rule("acct-read-own", RtDataAction.Read, ownedOnly: true, ReadOwnRole),
-            Rule("acct-write-own", RtDataAction.Write, ownedOnly: true, WriteOwnRole)
+            Rule("acct-write-own", RtDataAction.Write, ownedOnly: true, WriteOwnRole),
+            new RtDataPolicyRule("case-own", caseTypes, [RtDataAction.Read, RtDataAction.Write], OwnedOnly: true,
+                AuditOnly: false, new HashSet<string> { CaseOwnRole }),
+            new RtDataPolicyRule("case-all", caseTypes, [RtDataAction.Read, RtDataAction.Write], OwnedOnly: false,
+                AuditOnly: false, new HashSet<string> { CaseAllRole })
         ]);
         Services.AddSingleton<IDataPermissionResolver>(new FixedDataPermissionResolver(table));
 

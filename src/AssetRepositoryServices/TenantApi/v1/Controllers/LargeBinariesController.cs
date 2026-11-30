@@ -218,14 +218,12 @@ public class LargeBinariesController : ControllerBase
                 // A dangling owner reference protects nothing — treat like an ownerless binary.
                 if (owner != null)
                 {
-                    // AB#4978: a CK-model-declared owner attribute path replaces the stamped creator.
+                    // AB#4978: a CK-model-declared owner attribute path replaces the stamped creator; AB#9436: a
+                    // StringArray owner attribute is an owner set (the engine's shared ownership predicate).
                     var ownerAttributePath = Runtime.Contracts.DataPermissions.RtDataPermissionCkTypeHelper
                         .GetEffectiveOwnerAttributePath(_ckCacheService, tenantId, ownerEntityId.CkTypeId);
-                    var ownerSubject = ownerAttributePath == null
-                        ? owner.RtCreatedBy
-                        : owner.GetAttributeValueByAccessPath(_ckCacheService, tenantId, ownerAttributePath)
-                            as string;
-                    if (ownerSubject != securityContext.SubjectId)
+                    if (!Runtime.Contracts.DataPermissions.RtDataOwnership.IsOwnedBy(owner, _ckCacheService,
+                            tenantId, ownerAttributePath, securityContext.SubjectId))
                     {
                         return NotFound(new ErrorResponse { ErrorMessage = "Large binary not found" });
                     }

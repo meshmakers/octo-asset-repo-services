@@ -1,0 +1,6 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+attributes:
+  # AB#9436: the owner set of the SharedCaseFile test type (every listed subject owns the record)
+  - id: CaseFileOwnerUserIds
+    valueType: StringArray
+    description: "Subject ids of the users who own the case file"

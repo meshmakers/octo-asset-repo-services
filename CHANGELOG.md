@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
+  engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
+  owner download and nobody else with an owner-scoped grant (before, the value was compared as a single string and every
+  owner of such a record was refused). Tests `OwnerSetDataPermissionTests` (test type `SharedCaseFile`): GraphQL query
+  per owner and for a full-scope role, create and owner-list update refused for owner-scoped writers, method gateway
+  (`METHOD_TARGET_NOT_FOUND` for a non-owner, dispatched for a co-owner).
+
 - AB#6054 Test: an agent token (scope `octo_agent`) of the route's own tenant gets `403 AgentTokenNotAccepted` on GraphQL
   queries and mutations and on REST in every mode of the tenant gate, also on a REST action whose scope policy
   (`TenantAssetApiReadOnlyPolicy`) refuses it first (`TenantGatePipelineTests`, with the production policies and result
