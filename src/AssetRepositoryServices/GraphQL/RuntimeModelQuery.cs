@@ -361,9 +361,11 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var sessionAccessor = arg.GetSessionAccessor();
 
             var graphQlUserContext = (GraphQlUserContext)arg.UserContext;
-            var ckTypeId = arg.GetArgument<RtCkId<CkTypeId>?>(Statics.CkId)
-                           ?? throw new QueryArgumentException(Statics.CkIdArg,
-                               $"The argument '{Statics.CkIdArg}' is required.");
+            var ckTypeId = arg.GetArgument<RtCkId<CkTypeId>?>(Statics.CkId);
+            if (ckTypeId is null)
+            {
+                throw new QueryArgumentException(Statics.CkIdArg, $"The argument '{Statics.CkIdArg}' is required.");
+            }
 
             var offset = arg.GetOffset();
             var queryOptions = arg.GetQueryOptions();
