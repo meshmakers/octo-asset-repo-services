@@ -26,6 +26,12 @@
   audit entry type. Needs the engine packages of the same change. Code: `DocumentAuditTrailQueryField`. Tests:
   `DocumentAuditTrailQueryTests` (two users; entries whose document no longer exists answer the empty list also for an
   unrestricted reader). Docs: `docs/runtime-queries.md`.
+- AB#10108 Fix (security): `ImportRt` passes the caller's roles (from the token, the same mapping as the export caller)
+  with the import job (`ImportRtCommandRequest.InitiatedByRoleNames`), so the import applies the caller's
+  data-permission write rules: a type the caller may not write, and under an owned-only grant a foreign record or a
+  foreign owner value, fail the job and nothing is written. Needs the engine (fail closed without roles) and
+  octo-common-services (contract) of AB#10108. Tests: `ModelsControllerImportRtCallerTests`,
+  `ImportRtCallerDataPolicyTests` (real engine and MongoDB).
 - AB#6054 Test: an agent token (scope `octo_agent`) of the route's own tenant gets `403 AgentTokenNotAccepted` on GraphQL
   queries and mutations and on REST in every mode of the tenant gate, also on a REST action whose scope policy
   (`TenantAssetApiReadOnlyPolicy`) refuses it first (`TenantGatePipelineTests`, with the production policies and result
