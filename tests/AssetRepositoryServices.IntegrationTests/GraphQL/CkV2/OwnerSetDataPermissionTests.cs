@@ -16,7 +16,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.CkV2;
 
 /// <summary>
-///     AB#9436: a record with an owner set (StringArray owner attribute, <c>SharedCaseFile</c>) through the real GraphQL
+///     A record with an owner set (StringArray owner attribute, <c>SharedCaseFile</c>) through the real GraphQL
 ///     schema, the real method gateway (<c>CkMethodTargetAccessChecker</c> after loading the target), the real engine
 ///     and MongoDB. Each listed owner reads, writes and calls a method on the record; another owner-scoped caller gets
 ///     not found; a full-scope role sees all; an owner-scoped caller cannot create a record listing someone else nor edit
@@ -87,6 +87,26 @@ public class OwnerSetDataPermissionTests
         return ids;
     }
 
+    private void AssertOwnerListRefused(ExecutionResult result)
+    {
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().NotBeNullOrEmpty(json);
+        var details = JObject.Parse(json).SelectTokens("$..extensions.OctoDetails[*].message")
+            .Select(t => t.Value<string>()).ToList();
+        details.Should().Contain(d => d!.StartsWith("10106:"),
+            "the engine refuses a change of the owner list with the stable message 10106: " + json);
+    }
+
+    private async Task<int> TotalCountAsync(ClaimsPrincipal user)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { {{QueryField}} { totalCount } } }
+            """, user: user);
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().BeNullOrEmpty(json);
+        return JObject.Parse(json).SelectToken($"data.runtime.{QueryField}.totalCount")!.Value<int>();
+    }
+
     private Task<ExecutionResult> UpdateOwnersAsync(string rtId, ClaimsPrincipal user, params string[] owners) =>
         _fixture.ExecuteGraphQlAsync($$"""
             mutation { runtime { {{Field}} {
@@ -119,9 +139,14 @@ public class OwnerSetDataPermissionTests
     [Fact]
     public async Task Create_ByATherapist_ListingAnotherOwner_IsRefused_ListingOnlyItself_Passes()
     {
-        (await CreateAsync(Therapist(T1), T1, T2)).Errors.Should().NotBeNullOrEmpty();
+        var before = await TotalCountAsync(FrontDesk);
+
+        AssertOwnerListRefused(await CreateAsync(Therapist(T1), T1, T2));
+        (await TotalCountAsync(FrontDesk)).Should().Be(before, "a refused create writes nothing");
+
         var own = await CreateAsync(Therapist(T1), T1);
         own.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(own));
+        (await TotalCountAsync(FrontDesk)).Should().Be(before + 1);
     }
 
     [Fact]
@@ -129,11 +154,23 @@ public class OwnerSetDataPermissionTests
     {
         var shared = await CreateCaseFileAsync(T1, T2);
 
-        (await UpdateOwnersAsync(shared, Therapist(T1), T1, T2, T3)).Errors.Should().NotBeNullOrEmpty();
-        (await UpdateOwnersAsync(shared, Therapist(T1), T1)).Errors.Should().NotBeNullOrEmpty();
+        AssertOwnerListRefused(await UpdateOwnersAsync(shared, Therapist(T1), T1, T2, T3));
+        AssertOwnerListRefused(await UpdateOwnersAsync(shared, Therapist(T1), T1));
 
         (await VisibleIdsAsync(Therapist(T2), [shared])).Should().BeEquivalentTo(shared);
         (await VisibleIdsAsync(Therapist(T3), [shared])).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Update_ByAnOwner_KeepingTheOwnerListInAnotherOrder_Passes()
+    {
+        var shared = await CreateCaseFileAsync(T1, T2);
+
+        var result = await UpdateOwnersAsync(shared, Therapist(T1), T2, T1);
+
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        (await VisibleIdsAsync(Therapist(T1), [shared])).Should().BeEquivalentTo(shared);
+        (await VisibleIdsAsync(Therapist(T2), [shared])).Should().BeEquivalentTo(shared);
     }
 
     [Fact]

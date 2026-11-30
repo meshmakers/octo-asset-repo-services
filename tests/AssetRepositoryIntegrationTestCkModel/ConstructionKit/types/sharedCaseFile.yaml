@@ -1,11 +1,11 @@
 $schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
 types:
-# AB#9436: a record with several owners (the Ordi patient treated by several therapists). The owner attribute is a
+# A record with several owners (a clinic's patient treated by several therapists). The owner attribute is a
 # StringArray; an owner-scoped grant matches when the caller is in the list. The list is maintained by a method handler
 # (service rights), never by the owner-scoped caller.
 - typeId: SharedCaseFile
   derivedFromCkTypeId: ${System}/Entity
-  description: "AB#9436 test type with a multi-valued owner attribute (owner set)"
+  description: "test type with a multi-valued owner attribute (owner set)"
   ownerAttributePath: OwnerUserIds
   attributes:
     - id: ${System}/Name

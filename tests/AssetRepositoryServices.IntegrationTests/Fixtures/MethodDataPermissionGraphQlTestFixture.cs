@@ -33,7 +33,7 @@ public class MethodDataPermissionGraphQlTestFixture : MethodGatewayGraphQlTestFi
     /// <summary>The numbered document of the released-document lock tests, behind the same policies as the account.</summary>
     public const string ReleasedCkTypeId = "AssetRepositoryIntegrationTest/ReleasedDocumentTestInvoice";
 
-    /// <summary>AB#9436: the case file type with an owner set (StringArray owner attribute).</summary>
+    /// <summary>The case file type with an owner set (StringArray owner attribute).</summary>
     public const string CaseFileCkTypeId = "AssetRepositoryIntegrationTest/SharedCaseFile";
 
     /// <summary>Read and write on the case files whose owner set lists the caller.</summary>

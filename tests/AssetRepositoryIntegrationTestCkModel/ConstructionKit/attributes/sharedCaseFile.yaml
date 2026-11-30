@@ -1,10 +1,10 @@
 $schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
 attributes:
-  # AB#9436: the owner set of the SharedCaseFile test type (every listed subject owns the record)
+  # The owner set of the SharedCaseFile test type (every listed subject owns the record)
   - id: CaseFileOwnerUserIds
     valueType: StringArray
     description: "Subject ids of the users who own the case file"
-  # AB#9436: a document of the case file; its large binary carries the case file's entity id, so the download is
+  # A document of the case file; its large binary carries the case file's entity id, so the download is
   # judged by the case file's owner set (LargeBinariesController)
   - id: CaseFileDocument
     valueType: BinaryLinked
