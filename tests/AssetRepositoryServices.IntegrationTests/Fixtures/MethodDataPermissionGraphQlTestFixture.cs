@@ -27,6 +27,12 @@ public class MethodDataPermissionGraphQlTestFixture : MethodGatewayGraphQlTestFi
     /// <summary>Write on the caller's own accounts only.</summary>
     public const string WriteOwnRole = "AcctWriteOwn";
 
+    /// <summary>The numbered document of the gap report tests, behind the same policies as the account.</summary>
+    public const string NumberedCkTypeId = "AssetRepositoryIntegrationTest/NumberRangeTestInvoice";
+
+    /// <summary>The numbered document of the released-document lock tests, behind the same policies as the account.</summary>
+    public const string ReleasedCkTypeId = "AssetRepositoryIntegrationTest/ReleasedDocumentTestInvoice";
+
     /// <summary>AB#9436: the case file type with an owner set (StringArray owner attribute).</summary>
     public const string CaseFileCkTypeId = "AssetRepositoryIntegrationTest/SharedCaseFile";
 
@@ -38,7 +44,7 @@ public class MethodDataPermissionGraphQlTestFixture : MethodGatewayGraphQlTestFi
 
     public MethodDataPermissionGraphQlTestFixture()
     {
-        var types = new HashSet<string> { CkTypeId };
+        var types = new HashSet<string> { CkTypeId, NumberedCkTypeId, ReleasedCkTypeId };
         var caseTypes = new HashSet<string> { CaseFileCkTypeId };
         var table = new RtDataPolicyTable(
         [
@@ -49,7 +55,10 @@ public class MethodDataPermissionGraphQlTestFixture : MethodGatewayGraphQlTestFi
             new RtDataPolicyRule("case-own", caseTypes, [RtDataAction.Read, RtDataAction.Write], OwnedOnly: true,
                 AuditOnly: false, new HashSet<string> { CaseOwnRole }),
             new RtDataPolicyRule("case-all", caseTypes, [RtDataAction.Read, RtDataAction.Write], OwnedOnly: false,
-                AuditOnly: false, new HashSet<string> { CaseAllRole })
+                AuditOnly: false, new HashSet<string> { CaseAllRole }),
+            // The released-document lock tests delete drafts and try to delete released documents.
+            new RtDataPolicyRule("released-delete-all", new HashSet<string> { ReleasedCkTypeId }, [RtDataAction.Delete],
+                OwnedOnly: false, AuditOnly: false, new HashSet<string> { WriteAllRole })
         ]);
         Services.AddSingleton<IDataPermissionResolver>(new FixedDataPermissionResolver(table));
 

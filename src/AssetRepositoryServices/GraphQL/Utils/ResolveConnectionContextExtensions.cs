@@ -4,6 +4,7 @@ using GraphQL.Builders;
 using Meshmakers.Common.Shared;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.BlueprintLock;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.ReleasedDocuments;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
@@ -154,6 +155,12 @@ internal static class ResolveConnectionContextExtensions
             context.Errors.Add(new ExecutionError(streamDataReadRoleRequired.Message, streamDataReadRoleRequired)
                 { Code = AssetRepositoryServiceConstants.StreamDataReadRoleRequiredCode });
         }
+        else if (ReleasedDocumentError.TryCreateGraphQlError(exception, out var releasedDocumentError))
+        {
+            // Before the PersistenceException branch: the engine's released-document refusals derive from it but answer
+            // their own stable code (RELEASED_DOCUMENT_LOCKED, STORNO_REFUSED, DOCUMENT_AUDIT_ENTRY_APPEND_ONLY).
+            context.Errors.Add(releasedDocumentError);
+        }
         else if (TryCreateSecretNotQueryableError(exception, out var secretError))
         {
             // Before the PersistenceException branch: the exception derives from it but has its own code.
@@ -257,7 +264,7 @@ internal static class ResolveConnectionContextExtensions
             // AB#6932: before the PersistenceException branch (the exception derives from it).
             context.Errors.Add(CreateInterfaceQueryError(interfaceQueryException));
         }
-        else if (exception is InterfaceQueryArgumentException argumentException)
+        else if (exception is QueryArgumentException argumentException)
         {
             context.Errors.Add(new ExecutionError(argumentException.Message, argumentException)
             {

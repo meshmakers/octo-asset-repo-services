@@ -58,6 +58,12 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
         // AB#8444 (F3.6): the operations of asynchronous CK methods; on every tenant, so a client can always poll a handle.
         CkMethodOperationQueryField.Add(this);
 
+        // The audit trail of a released document, for callers who may read the document.
+        DocumentAuditTrailQueryField.Add(this, graphTypesCache);
+
+        // The gap report of a number range per fiscal year, from the documents the caller may read.
+        NumberRangeGapReportQueryField.Add(this);
+
         foreach (var rtEntityDtoType in graphTypesCache.GetTypes())
         {
             this.Connection<object?, IGraphType, RtEntityDto>(graphTypesCache, rtEntityDtoType, rtEntityDtoType.Name)
@@ -137,7 +143,7 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             }
             catch (Exception e) when (e is ArgumentException or FormatException)
             {
-                throw new InterfaceQueryArgumentException(Statics.CkInterfaceIdArg,
+                throw new QueryArgumentException(Statics.CkInterfaceIdArg,
                     $"'{ckInterfaceIdText}' is not a runtime CK interface id (expected 'Model/Interface-Version').");
             }
 
@@ -145,12 +151,12 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var skip = arg.GetArgument<int?>(Statics.SkipArg) ?? 0;
             if (take < 0)
             {
-                throw new InterfaceQueryArgumentException(Statics.TakeArg, "take must not be negative.");
+                throw new QueryArgumentException(Statics.TakeArg, "take must not be negative.");
             }
 
             if (skip < 0)
             {
-                throw new InterfaceQueryArgumentException(Statics.SkipArg, "skip must not be negative.");
+                throw new QueryArgumentException(Statics.SkipArg, "skip must not be negative.");
             }
 
             var queryOptions = arg.GetQueryOptions();
@@ -361,7 +367,11 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var sessionAccessor = arg.GetSessionAccessor();
 
             var graphQlUserContext = (GraphQlUserContext)arg.UserContext;
-            var ckTypeId = arg.GetArgument<RtCkId<CkTypeId>>(Statics.CkId);
+            var ckTypeId = arg.GetArgument<RtCkId<CkTypeId>?>(Statics.CkId);
+            if (ckTypeId is null)
+            {
+                throw new QueryArgumentException(Statics.CkIdArg, $"The argument '{Statics.CkIdArg}' is required.");
+            }
 
             var offset = arg.GetOffset();
             var queryOptions = arg.GetQueryOptions();
