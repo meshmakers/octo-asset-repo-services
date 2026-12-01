@@ -207,25 +207,7 @@ public class OwnerSetDataPermissionTests
     [Fact]
     public async Task LargeBinaryDownload_OfASharedRecord_PassesForACoOwner_AndIsNotFoundForAnotherTherapist()
     {
-        var created = await _fixture.ExecuteGraphQlAsync($$"""
-            mutation ($entities: [AssetRepositoryIntegrationTestSharedCaseFileInput!]!) { runtime { {{Field}} {
-              create(entities: $entities) { rtId document { binaryId } }
-            } } }
-            """, global::System.Text.Json.JsonSerializer.Serialize(new
-        {
-            entities = new[]
-            {
-                new
-                {
-                    name = $"case-{Guid.NewGuid():N}", ownerUserIds = new[] { T1, T2 },
-                    document = new byte[] { 0x25, 0x50, 0x44, 0x46 }
-                }
-            }
-        }), user: FrontDesk);
-        var json = _fixture.SerializeGraphQl(created);
-        created.Errors.Should().BeNullOrEmpty(json);
-        var binaryId = JObject.Parse(json).SelectToken($"data.runtime.{Field}.create[0].document.binaryId")!
-            .Value<string>()!;
+        var binaryId = await CreateCaseFileWithDocumentAsync(new[] { T1, T2 });
 
         var coOwner = await BinariesController(Therapist(T2)).Get(binaryId);
         coOwner.Should().BeOfType<FileStreamResult>("a co-owner listed in the owner set may download the document");
@@ -237,6 +219,41 @@ public class OwnerSetDataPermissionTests
         var frontDesk = await BinariesController(FrontDesk).Get(binaryId);
         frontDesk.Should().BeOfType<FileStreamResult>();
         await ((FileStreamResult)frontDesk).FileStream.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LargeBinaryDownload_OfARecordWithoutOwners_IsNotFoundForATherapist_PassesForTheFrontDesk(
+        bool emptyOwnerSet)
+    {
+        // Fail closed: an owner set that is empty ([]) or missing names nobody, so no owner-scoped caller owns the record.
+        var binaryId = await CreateCaseFileWithDocumentAsync(emptyOwnerSet ? [] : null);
+
+        var therapist = await BinariesController(Therapist(T1)).Get(binaryId);
+        therapist.Should().BeOfType<NotFoundObjectResult>("an owner-scoped caller owns no record without owners");
+
+        var frontDesk = await BinariesController(FrontDesk).Get(binaryId);
+        frontDesk.Should().BeOfType<FileStreamResult>("a full-scope caller still downloads the document");
+        await ((FileStreamResult)frontDesk).FileStream.DisposeAsync();
+    }
+
+    /// <summary>Creates a case file with a document as the front desk; <paramref name="owners"/> null omits the owner set.</summary>
+    private async Task<string> CreateCaseFileWithDocumentAsync(string[]? owners)
+    {
+        var document = new byte[] { 0x25, 0x50, 0x44, 0x46 };
+        var name = $"case-{Guid.NewGuid():N}";
+        object entity = owners == null
+            ? new { name, document }
+            : new { name, ownerUserIds = owners, document };
+        var created = await _fixture.ExecuteGraphQlAsync($$"""
+            mutation ($entities: [AssetRepositoryIntegrationTestSharedCaseFileInput!]!) { runtime { {{Field}} {
+              create(entities: $entities) { rtId document { binaryId } }
+            } } }
+            """, global::System.Text.Json.JsonSerializer.Serialize(new { entities = new[] { entity } }), user: FrontDesk);
+        var json = _fixture.SerializeGraphQl(created);
+        created.Errors.Should().BeNullOrEmpty(json);
+        return JObject.Parse(json).SelectToken($"data.runtime.{Field}.create[0].document.binaryId")!.Value<string>()!;
     }
 
     private LargeBinariesController BinariesController(ClaimsPrincipal user)
