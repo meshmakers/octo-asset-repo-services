@@ -10,6 +10,59 @@
   `InvalidOperationException` of a column change answers `400` / `STREAMDATA_ERROR`, and that uploads and downloads of
   archive data and dumps (octo-bot-services tus and job endpoints) stay REST, out of scope of the Archive methods (AB#5702).
   No behaviour change.
+- AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
+  with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
+  target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and
+  answers `pageInfo` (`hasNextPage`, `hasPreviousPage`, `startCursor`, `endCursor`) from the total and the paging
+  arguments - the cursors are offsets, so the values are the ones the item selection reports for the same `first`,
+  `after`, `last` and `before` (except `after` without `first`, which the item selection refuses with `PagingNeeded`).
+  Tests `NestedAssociationTakeReachesRepositoryTests` (the take that reaches the
+  repository for pageInfo selections, and pageInfo of the count-only answer equal to the item selection's on the three
+  nested forms), `CountOnlyPageInfoTests` (every combination of total and paging arguments against the item path),
+  `NestedAssociationTakeTests`.
+
+- AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
+  engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
+  owner download and nobody else with an owner-scoped grant (before, the value was compared as a single string and every
+  owner of such a record was refused). Tests `OwnerSetDataPermissionTests` (test type `SharedCaseFile`): GraphQL query
+  per owner and for a full-scope role, create and owner-list update refused for owner-scoped writers, method gateway
+  (`METHOD_TARGET_NOT_FOUND` for a non-owner, dispatched for a co-owner).
+
+- AB#9760 New: the engine's released-document refusals answer their stable code on GraphQL instead of the generic data
+  store error `ASSET1001`: `RELEASED_DOCUMENT_LOCKED` (message 168, or 174 when the caller supplies the number on a range that numbers on
+  release; `extensions.messageNumber`, `rtId`, `ckTypeId`,
+  `operation`, `numberRange` and `items` with every refused document and the names of what it would change),
+  `STORNO_REFUSED` (169 to 172) and `DOCUMENT_AUDIT_ENTRY_APPEND_ONLY` (173), both with `messageNumber` and `items`.
+  The whole mutation is rejected and nothing is written. REST writes go through the asynchronous `Models/ImportRt` job;
+  a write to a released document fails the job, whose error message starts with the same code and names message 168.
+  Needs the engine packages of the same change. Code: `ReleasedDocuments/ReleasedDocumentError`. Tests:
+  `ReleasedDocumentLockGraphQlTests` (typed update and generic delete of a released document, the same calls on a
+  draft, delete of an audit entry), `ReleasedDocumentErrorTests` (storno codes, wrapped refusal); the test CK model gains `ReleasedDocumentTestInvoice`. Docs: `docs/ck-model-api.md`.
+- AB#9763 New: `runtime.numberRangeGapReport(numberRange, fiscalYear)` - the gap report of a number range per fiscal
+  year: missing numbers (intervals), duplicate numbers with every document id, and irregular numbers. Read-only, with
+  the caller's data-permission read filter (a document the caller may not read counts as missing; a range the caller
+  may not read answers null), through the index on the number attribute the document model declares. Needs the
+  engine-mongodb packages of the same change. The test CK model gains `NumberRangeTestInvoice` with that index. Code:
+  `NumberRangeGapReportQueryField`. Tests: `NumberRangeGapReportQueryTests` (two users). Docs: `docs/runtime-queries.md`.
+- AB#9762 New: `runtime.documentAuditTrail(rtId)` returns the audit trail of a released document
+  (`System/DocumentAuditEntry`: release, storno and refused changes) in time order, through the index
+  `(DocumentRtId, Timestamp)`. Only a caller who may read the document gets it (the engine's data-permission check on
+  the document); for a document the caller may not read, or that does not exist, the answer is the same empty list.
+  Read-only; the engine refuses every API write of an entry. The field is absent on a tenant whose System model has no
+  audit entry type. Needs the engine packages of the same change. Code: `DocumentAuditTrailQueryField`. Tests:
+  `DocumentAuditTrailQueryTests` (two users; entries whose document no longer exists answer the empty list also for an
+  unrestricted reader). Docs: `docs/runtime-queries.md`.
+- AB#9861 Fix: `runtime.runtimeEntities` without `ckId` (or with `ckId: null`) is refused before any database read
+  with `INVALID_ARGUMENT` and `extensions.argument` = `ckId`, instead of `ASSET1002` with an `ArgumentNullException`
+  from the secret attribute guard. A query without type is not supported; the argument stays nullable in the schema.
+  The guard itself passes a missing type on like an unknown one instead of throwing. An unbounded query (no `first`)
+  in `Enforce` mode still gets the unbounded query guard's `ASSET1007` first. Docs `docs/runtime-queries.md`, `docs/secret-attributes.md`.
+- AB#10108 Fix (security): `ImportRt` passes the caller's roles (from the token, the same mapping as the export caller)
+  with the import job (`ImportRtCommandRequest.InitiatedByRoleNames`), so the import applies the caller's
+  data-permission write rules: a type the caller may not write, and under an owned-only grant a foreign record or a
+  foreign owner value, fail the job and nothing is written. Needs the engine (fail closed without roles) and
+  octo-common-services (contract) of AB#10108. Tests: `ModelsControllerImportRtCallerTests`,
+  `ImportRtCallerDataPolicyTests` (real engine and MongoDB).
 - AB#6054 Test: an agent token (scope `octo_agent`) of the route's own tenant gets `403 AgentTokenNotAccepted` on GraphQL
   queries and mutations and on REST in every mode of the tenant gate, also on a REST action whose scope policy
   (`TenantAssetApiReadOnlyPolicy`) refuses it first (`TenantGatePipelineTests`, with the production policies and result

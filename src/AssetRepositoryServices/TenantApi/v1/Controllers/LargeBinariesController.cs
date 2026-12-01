@@ -174,9 +174,10 @@ public class LargeBinariesController : ControllerBase
     /// <summary>
     ///     Data-permission gate for a binary download (AB#4985). Returns null when the download may
     ///     proceed, or the action result (404) to answer instead. Classification mirrors the read
-    ///     filter: Open/Allowed owner type &#8594; allow; Denied &#8594; 404; OwnedOnly &#8594; the stored creator of
-    ///     the owning entity must be the caller (raw entity read — the filtered path would hide the
-    ///     foreign owner and make the check pass vacuously).
+    ///     filter: Open/Allowed owner type &#8594; allow; Denied &#8594; 404; OwnedOnly &#8594; the caller must own
+    ///     the owning entity by <c>RtDataOwnership.IsOwnedBy</c>: the stamped creator, the String owner
+    ///     attribute, or an element of a StringArray owner attribute (owner set). Raw entity read — the
+    ///     filtered path would hide the foreign owner and make the check pass vacuously.
     /// </summary>
     private async Task<IActionResult?> EnsureBinaryVisibleAsync(
         Runtime.Contracts.MongoDb.Repositories.ITenantRepository tenantRepository,
@@ -218,14 +219,12 @@ public class LargeBinariesController : ControllerBase
                 // A dangling owner reference protects nothing — treat like an ownerless binary.
                 if (owner != null)
                 {
-                    // AB#4978: a CK-model-declared owner attribute path replaces the stamped creator.
+                    // A CK-model-declared owner attribute path replaces the stamped creator; a
+                    // StringArray owner attribute is an owner set (the engine's shared ownership predicate).
                     var ownerAttributePath = Runtime.Contracts.DataPermissions.RtDataPermissionCkTypeHelper
                         .GetEffectiveOwnerAttributePath(_ckCacheService, tenantId, ownerEntityId.CkTypeId);
-                    var ownerSubject = ownerAttributePath == null
-                        ? owner.RtCreatedBy
-                        : owner.GetAttributeValueByAccessPath(_ckCacheService, tenantId, ownerAttributePath)
-                            as string;
-                    if (ownerSubject != securityContext.SubjectId)
+                    if (!Runtime.Contracts.DataPermissions.RtDataOwnership.IsOwnedBy(owner, _ckCacheService,
+                            tenantId, ownerAttributePath, securityContext.SubjectId))
                     {
                         return NotFound(new ErrorResponse { ErrorMessage = "Large binary not found" });
                     }
