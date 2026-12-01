@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
+  with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
+  target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and
+  answers `pageInfo` (`hasNextPage`, `hasPreviousPage`, `startCursor`, `endCursor`) from the total and the paging
+  arguments - the cursors are offsets, so the values are the ones the item selection reports for the same `first`,
+  `after`, `last` and `before`. Tests `NestedAssociationTakeReachesRepositoryTests` (the take that reaches the
+  repository for pageInfo selections, and pageInfo of the count-only answer equal to the item selection's on the three
+  nested forms), `CountOnlyPageInfoTests` (every combination of total and paging arguments against the item path),
+  `NestedAssociationTakeTests`.
+
 - AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
   engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
   owner download and nobody else with an owner-scoped grant (before, the value was compared as a single string and every

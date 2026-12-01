@@ -9,9 +9,9 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     A nested association connection that selects <c>totalCount</c> alone asks the repository for its
-///     count-only form (take 0, no target document loaded) whatever <c>first</c> says; every other selection keeps
-///     <c>first</c> as the page size.
+///     A nested association connection that selects <c>totalCount</c> and/or <c>pageInfo</c> alone asks the repository
+///     for its count-only form (take 0, no target document loaded) whatever <c>first</c> says; every
+///     other selection keeps <c>first</c> as the page size.
 /// </summary>
 public class NestedAssociationTakeTests
 {
@@ -35,14 +35,36 @@ public class NestedAssociationTakeTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(10)]
+    public void PageInfoWithOrWithoutTotalCount_AsksForTheCountOnlyForm(int? first)
+    {
+        Context(first, "pageInfo").GetAssociationTake().Should().Be(0);
+        Context(first, "totalCount", "pageInfo").GetAssociationTake().Should().Be(0);
+        Context(first, "pageInfo", "__typename").GetAssociationTake().Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(5)]
+    public void OnlyTypeName_KeepsFirst(int? first)
+    {
+        Context(first, "__typename").GetAssociationTake().Should().Be(first);
+    }
+
+    [Theory]
     [InlineData(null, "items")]
     [InlineData(5, "items")]
     [InlineData(null, "edges")]
-    [InlineData(3, "pageInfo")]
+    [InlineData(3, "nodes")]
     [InlineData(null, "aggregation")]
+    [InlineData(4, "fieldAggregations")]
     public void ASelectionThatNeedsEntities_KeepsFirst(int? first, string field)
     {
         Context(first, "totalCount", field).GetAssociationTake().Should().Be(first);
+        Context(first, "pageInfo", field).GetAssociationTake().Should().Be(first);
+        Context(first, "totalCount", "pageInfo", field).GetAssociationTake().Should().Be(first);
         Context(first, field).GetAssociationTake().Should().Be(first);
     }
 }

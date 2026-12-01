@@ -15,9 +15,10 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Graph
 /// <summary>
 ///     The page size each direct nested association resolver passes to
 ///     <c>ITenantRepository.GetRtAssociationTargetsAsync</c>: 0 (the count-only form, which returns no target document)
-///     for a selection of <c>totalCount</c> alone - with an omitted <c>first</c>, <c>first: 0</c> and <c>first: 5</c> -
-///     and <c>first</c> when items are selected. The totals alone cannot show this: a resolver that passed <c>first</c>
-///     again would report the same totals while loading every target. The query runs against the real schema and
+///     for a selection of <c>totalCount</c> and/or <c>pageInfo</c> without items - with an omitted <c>first</c>,
+///     <c>first: 0</c> and <c>first: 5</c> - and <c>first</c> when items are selected; the <c>pageInfo</c> of such a
+///     selection equals the one of the item selection. The totals alone cannot show this: a resolver that passed
+///     <c>first</c> again would report the same totals while loading every target. The query runs against the real schema and
 ///     database; only the tenant repository is wrapped, to record the <c>take</c> argument of each call.
 /// </summary>
 [Collection(PersistentQueryCollection.Name)]
@@ -42,7 +43,12 @@ public class NestedAssociationTakeReachesRepositoryTests
             data.Add(form, "", "totalCount", 0);
             data.Add(form, "first: 0", "totalCount", 0);
             data.Add(form, "first: 5", "totalCount", 0);
+            // pageInfo without items is answered from the total too, with and without first.
+            data.Add(form, "", "pageInfo { hasNextPage }", 0);
+            data.Add(form, "", "totalCount pageInfo { hasNextPage hasPreviousPage startCursor endCursor }", 0);
+            data.Add(form, "first: 2", "totalCount pageInfo { hasNextPage }", 0);
             data.Add(form, "first: 5", "totalCount items { __typename }", 5);
+            data.Add(form, "first: 5", "pageInfo { hasNextPage } items { __typename }", 5);
             data.Add(form, "first: 5", "items { __typename }", 5);
         }
 
@@ -60,7 +66,59 @@ public class NestedAssociationTakeReachesRepositoryTests
         takes.Should().AllSatisfy(take => take.Should().Be(expectedTake, $"{form}({paging}) {{ {selection} }}"));
     }
 
+    public static TheoryData<string, string> PageInfoCases()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var form in new[] { "TypedNavigation", "GenericOfTypedEntity", "GenericTargets" })
+        {
+            data.Add(form, "");
+            data.Add(form, "first: 1");
+            data.Add(form, "first: 2");
+            data.Add(form, $"first: 1, after: \"{ConnectionUtils.OffsetToCursor(0)}\"");
+            data.Add(form, "first: 100");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(PageInfoCases))]
+    public async Task PageInfo_WithoutItems_EqualsThePageInfoOfTheItemSelection(string form, string paging)
+    {
+        // The count-only answer of pageInfo (take 0, no target loaded) reports per car exactly what the
+        // item selection (take = first, targets loaded) reports for the same paging arguments.
+        const string pageInfo = "totalCount pageInfo { hasNextPage hasPreviousPage startCursor endCursor }";
+
+        var countOnly = await QueryNestedAsync(form, paging, pageInfo);
+        var withItems = await QueryNestedAsync(form, paging, pageInfo + " items { __typename }");
+
+        countOnly.Takes.Should().AllSatisfy(take => take.Should().Be(0));
+        withItems.Takes.Should().NotContain(0);
+        countOnly.PageInfos.Should().NotBeEmpty();
+        countOnly.PageInfos.Should().BeEquivalentTo(withItems.PageInfos, $"{form}({paging})");
+        if (paging == "first: 1")
+        {
+            countOnly.PageInfos.Values.Should().Contain(p => (bool)p["hasNextPage"]!,
+                "the test data has a car with more than one reading, so one page of one has a next page");
+        }
+    }
+
+    private async Task<(IReadOnlyList<int?> Takes, IReadOnlyDictionary<string, JToken> PageInfos)> QueryNestedAsync(
+        string form, string paging, string selection)
+    {
+        var (takes, answer) = await ExecuteNestedAsync(form, paging, selection);
+        var pageInfos = answer.SelectTokens("$..items[?(@.rtId)]")
+            .ToDictionary(car => (string)car["rtId"]!, car => car.SelectToken("$..nested.pageInfo")!);
+        return (takes, pageInfos);
+    }
+
     private async Task<IReadOnlyList<int?>> RecordAssociationTakesAsync(string form, string paging, string selection)
+    {
+        return (await ExecuteNestedAsync(form, paging, selection)).Takes;
+    }
+
+    private async Task<(IReadOnlyList<int?> Takes, JObject Answer)> ExecuteNestedAsync(string form, string paging,
+        string selection)
     {
         var withComma = paging.Length == 0 ? "" : ", " + paging;
         var query = form switch
@@ -90,7 +148,7 @@ public class NestedAssociationTakeReachesRepositoryTests
 
         var answer = JObject.Parse(_fixture.SerializeGraphQl(result));
         result.Errors.Should().BeNullOrEmpty(answer.ToString());
-        return takes.ToList();
+        return (takes.ToList(), answer);
     }
 
     /// <summary>
