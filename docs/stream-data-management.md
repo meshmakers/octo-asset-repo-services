@@ -177,16 +177,13 @@ Time-series data support (`StreamData/`):
     logs the refusal at Debug with the exception type only; the target id and the engine message stay in the body of the
     answer. Below the controller, a failed table provisioning on activate or retry logs an engine Error line without the
     archive id or the engine message in its message or fields (octo-construction-kit-engine
-    `docs/archive-lifecycle-logging.md`; the method path writes the same line). **The target id still reaches lines at
-    Warning or above** (documented, not removed; follow-up Bug
-    [AB#10343](https://dev.azure.com/meshmakers/OctoMesh/_workitems/edit/10343) for the lines of the engine and the service,
-    Bug [AB#10346](https://dev.azure.com/meshmakers/OctoMesh/_workitems/edit/10346) for the request scope):
+    `docs/archive-lifecycle-logging.md`; the method path writes the same line). **The target id still reaches these lines at
+    Warning or above:**
     - **Every line written while the request runs carries the route in its logging scope.** ASP.NET Core's hosting scope
       adds `RequestPath` (for example `/<tenant>/v1/streamdata/archives/<id>/activate`) to each such line, the guard's WARN
       line and the engine's provisioning Error line included, and the log export ships it as a log attribute. The "no
-      target id" of those two lines therefore holds for their message and fields, not for the exported record. Seen on the
-      lane stack with a failed activation over the fallback; it follows from the host's scope, is older than this change and
-      applies to every endpoint with an id in its route. Lines of background jobs (recompute, backfill, repair runs) are not
+      target id" of those two lines therefore holds for their message and fields, not for the exported record. This comes
+      from the host's scope and applies to every endpoint with an id in its route. Lines of background jobs (recompute, backfill, repair runs) are not
       written under the request and do not get this scope; their own fields are listed below.
     - **Engine lines** (octo-construction-kit-engine `src/Runtime.Engine/StreamData/`; the engine doc's "Not covered" names
       them as computed columns, hidden-column re-validation and rollup watermarks). Among them, during the request:
@@ -198,8 +195,7 @@ Time-series data support (`StreamData/`):
       id and reason). In the background jobs the calls start: `ComputedColumnBackfillRunner` Errors when a repair or a
       backfill (also of a formula change) fails and a Warning when the failed backfill cannot be recorded (column and archive
       id, with the exception); `RecomputeOrchestrator` Error and Warning lines of a failed, retried, parked or recovered
-      recompute range or job (rollup id, some with the exception). This list is not exhaustive; Bug AB#10343 collects
-      every such line.
+      recompute range or job (rollup id, some with the exception). This list is not exhaustive.
     - **Unhandled faults**: a fault that neither the controller nor the guard turns into an answer (anything other than a
       stream-data refusal or, where the endpoint catches it, a `ConfigurationException`, which answers `400` without a log
       line) ends in a `500` that the host logs at Error with the exception, whose message can name the table (derived from
@@ -215,8 +211,8 @@ Time-series data support (`StreamData/`):
     answers it as a `STREAMDATA_*` failure, which the filter does not count as "not executed"). A refusal of the guard itself
     (caller tenant, data permission) did not run and stays the refusal. There is no option to turn the guard off. Tests:
     `IntegrationTests/StreamData/ArchiveMethodFallbackGuardTests` (both abuse cases on every REST endpoint, the mutations, the
-    recompute and backfill mutations, the old answers, the WARN line and no target id at Warning or above on an engine
-    refusal, strict audit for an executed call and an engine refusal),
+    recompute and backfill mutations, the old answers, the WARN line and no target id in the message or fields of a line at
+    Warning or above on an engine refusal, strict audit for an executed call and an engine refusal),
     `ArchiveMethodFacadeHttpTests` (a foreign token through the real MVC pipeline without the tenant gate).
   - **Computed columns queue their backfill.** `POST .../computed-columns` (add) and
     `PUT .../computed-columns/{name}` (formula change), like the GraphQL mutations `addComputedColumn` /

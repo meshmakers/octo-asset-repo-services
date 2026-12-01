@@ -6,9 +6,9 @@
   controller and the guard, names the engine's activation Error line (no archive id since octo-construction-kit-engine
   AB#9350 in its message and fields) and lists the lines at Warning or above that can still name the target id: every line
   written while the request runs through the ASP.NET Core hosting scope attribute `RequestPath` (exported as a log
-  attribute; host level, AB#10346), the engine's other lines (computed column add, rollup activation, rewind and
+  attribute; host level), the engine's other lines (computed column add, rollup activation, rewind and
   recompute-not-started, hidden-column re-validation during the request; backfill, repair and recompute failures in the
-  background jobs; not exhaustive, AB#10343), an unhandled fault that ends in a `500`, the
+  background jobs; not exhaustive), an unhandled fault that ends in a `500`, the
   store's exception on the audit recorder's Error line; states that a `resultType` outside the enum
   is refused by model binding before the action runs (new test
   `ArchiveMethodFacadeHttpTests.AResultTypeOutsideTheEnum_IsRefusedByModelBinding_400_AndAddsNothing`), that every
