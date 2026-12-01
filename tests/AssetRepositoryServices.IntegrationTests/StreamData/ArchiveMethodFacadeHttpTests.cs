@@ -158,7 +158,8 @@ public class ArchiveMethodFacadeHttpTests(ArchiveMethodFacadeFixture fixture)
         (await SnapshotAsync(archive))!.Columns.Select(c => c.Path).Should().Equal("Voltage");
         if (!methodPath)
         {
-            A.CallTo(facade).Where(call => call.Method.Name == nameof(IArchiveMethodFacade.InvokeAsync)).MustNotHaveHappened();
+            // No call on the facade at all, not even CanServe: model binding refused before the action ran.
+            A.CallTo(facade).MustNotHaveHappened();
         }
     }
 

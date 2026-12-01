@@ -175,9 +175,14 @@ Time-series data support (`StreamData/`):
     only line of the controller and the guard at Warning or above for the call: when the engine refuses it (`400`), the endpoint
     logs the refusal at Debug with the exception type only; the target id and the engine message stay in the body of the
     answer. Below the controller, a failed table provisioning on activate or retry logs an engine Error line without the
-    archive id or the engine message (octo-construction-kit-engine `docs/archive-lifecycle-logging.md`, AB#9350; the method
-    path writes the same line). The remaining exception is the audit recorder: when the audit event cannot be written it
-    logs an Error line with method id, invocation id, tenant and outcome and the store's exception, no target id. **Strict audit**
+    archive id or the engine message (octo-construction-kit-engine `docs/archive-lifecycle-logging.md`; the method path writes
+    the same line). Lines at Warning or above that can still name the target id: the engine's other lifecycle lines (a
+    failed physical column of `POST archives/{id}/computed-columns`, the rollup activation steps; the engine doc lists them
+    under "Not covered"), and a fault other than a stream-data refusal, which the controller does not catch: it ends in a
+    `500` that the host logs at Error with the exception, whose message can name the table (derived from the id). The
+    audit recorder, when the audit event cannot be written, logs an Error line with method id, invocation id, tenant and
+    outcome and the store's exception; its own fields carry no target id, the store's exception message is not
+    filtered. **Strict audit**
     (`Methods:Audit:FailCallOnAuditFailure`, or the tenant in `FailCallOnAuditFailureTenants`): when the audit event of a call
     that ran cannot be written, the answer is `METHOD_OUTCOME_UNKNOWN` (REST `500` problem details, the mutation's error),
     the answer of the method path's audit filter - for a call that succeeded and for an engine refusal (the method handler
