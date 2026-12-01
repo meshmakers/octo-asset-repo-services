@@ -211,7 +211,7 @@ Time-series data support (`StreamData/`):
     answers it as a `STREAMDATA_*` failure, which the filter does not count as "not executed"). A refusal of the guard itself
     (caller tenant, data permission) did not run and stays the refusal. There is no option to turn the guard off. Tests:
     `IntegrationTests/StreamData/ArchiveMethodFallbackGuardTests` (both abuse cases on every REST endpoint, the mutations, the
-    recompute and backfill mutations, the old answers, the WARN line and no target id in the message or fields of a line at
+    recompute and backfill mutations, the old answers, the WARN line and no target id in the formatted message of a line at
     Warning or above on an engine refusal, strict audit for an executed call and an engine refusal),
     `ArchiveMethodFacadeHttpTests` (a foreign token through the real MVC pipeline without the tenant gate).
   - **Computed columns queue their backfill.** `POST .../computed-columns` (add) and
