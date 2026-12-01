@@ -171,18 +171,40 @@ Time-series data support (`StreamData/`):
     `fallback`, the method id the call stands for, outcome `SUCCESS`, the refusal code, the `STREAMDATA_*` code of an engine
     refusal, `CALLER_CANCELLED` or `METHOD_HANDLER_FAILED`; no handler instance. And it logs **one WARN line**
     `<operation> in tenant <tenant> ran on the fallback of <method id> (<reason>), invocation <id>: <outcome>` with the reason
-    `switch-off`, `method-not-declared` or `not-routed`; never the target id, parameters, user or token. That WARN line is the
+    `switch-off`, `method-not-declared` or `not-routed`; its message and fields never carry the target id, parameters, user
+    or token (the request's logging scope does, see below). That WARN line is the
     only line of the controller and the guard at Warning or above for the call: when the engine refuses it (`400`), the endpoint
     logs the refusal at Debug with the exception type only; the target id and the engine message stay in the body of the
     answer. Below the controller, a failed table provisioning on activate or retry logs an engine Error line without the
-    archive id or the engine message (octo-construction-kit-engine `docs/archive-lifecycle-logging.md`; the method path writes
-    the same line). Lines at Warning or above that can still name the target id: the engine's other lifecycle lines (a
-    failed physical column of `POST archives/{id}/computed-columns`, the rollup activation steps; the engine doc lists them
-    under "Not covered"), and a fault other than a stream-data refusal, which the controller does not catch: it ends in a
-    `500` that the host logs at Error with the exception, whose message can name the table (derived from the id). The
-    audit recorder, when the audit event cannot be written, logs an Error line with method id, invocation id, tenant and
-    outcome and the store's exception; its own fields carry no target id, the store's exception message is not
-    filtered. **Strict audit**
+    archive id or the engine message in its message or fields (octo-construction-kit-engine
+    `docs/archive-lifecycle-logging.md`; the method path writes the same line). **The target id still reaches lines at
+    Warning or above** (documented, not removed; follow-up Bug
+    [AB#10343](https://dev.azure.com/meshmakers/OctoMesh/_workitems/edit/10343) for the lines of the engine and the service,
+    Bug [AB#10346](https://dev.azure.com/meshmakers/OctoMesh/_workitems/edit/10346) for the request scope):
+    - **Every line of the request carries the route in its logging scope.** ASP.NET Core's hosting scope adds
+      `RequestPath` (for example `/<tenant>/v1/streamdata/archives/<id>/activate`) to every line written while the request
+      runs, the guard's WARN line and the engine's provisioning Error line included, and the log export ships it as a log
+      attribute. The "no target id" of those two lines therefore holds for their message and fields, not for the exported
+      record. Seen on the lane stack with a failed activation over the fallback; host level, older than this change, and
+      true for every endpoint with an id in its route.
+    - **Engine lifecycle lines** (octo-construction-kit-engine `src/Runtime.Engine/StreamData/`; the engine doc's
+      "Not covered" names them as computed columns, hidden-column re-validation and rollup watermarks):
+      `ArchiveLifecycleService` logs an Error when the physical column of `POST archives/{id}/computed-columns` fails
+      (column and archive id, the exception can name the table) and Warning lines in the rollup activation steps
+      (non-positive bucket size, failed persist of the derived columns; rollup id) and the hidden-column re-validation
+      (archive id); `RollupArchiveLifecycleService` a Warning on every successful `POST archives/{id}/rewind` (rollup id,
+      watermarks); `RecomputeOrchestrator` a Warning when `POST archives/{id}/recompute` does not start (rollup id and
+      reason); `ComputedColumnBackfillRunner` an Error when the repair of `POST archives/{id}/computed-columns/{name}/repair`
+      fails (column and archive id, with the exception).
+    - **Unhandled faults**: a fault that neither the controller nor the guard turns into an answer (anything other than a
+      stream-data refusal or, where the endpoint catches it, a `ConfigurationException`, which answers `400` without a log
+      line) ends in a `500` that the host logs at Error with the exception, whose message can name the table (derived from
+      the id).
+    - **Audit recorder**: when the audit event cannot be written it logs an Error line with method id, invocation id,
+      tenant and outcome and the store's exception; its own fields carry no target id, the store's exception message is not
+      filtered.
+
+    **Strict audit**
     (`Methods:Audit:FailCallOnAuditFailure`, or the tenant in `FailCallOnAuditFailureTenants`): when the audit event of a call
     that ran cannot be written, the answer is `METHOD_OUTCOME_UNKNOWN` (REST `500` problem details, the mutation's error),
     the answer of the method path's audit filter - for a call that succeeded and for an engine refusal (the method handler

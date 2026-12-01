@@ -4,9 +4,11 @@
 
 - AB#9350 Docs: `docs/stream-data-management.md` narrows "the guard's WARN line is the only line at Warning or above" to the
   controller and the guard, names the engine's activation Error line (no archive id since octo-construction-kit-engine
-  AB#9350) and lists the lines at Warning or above that can still name the target id (the engine's other lifecycle lines
-  for computed columns and rollup activation, an unhandled fault that ends in a `500`, the store's exception on the audit
-  recorder's Error line), states that a `resultType` outside the enum
+  AB#9350 in its message and fields) and lists the lines at Warning or above that can still name the target id: every line
+  of the request through the ASP.NET Core hosting scope attribute `RequestPath` (exported as a log attribute; host level,
+  AB#10346), the engine's other lifecycle lines (computed column add and repair, rollup activation,
+  rewind and recompute-not-started, hidden-column re-validation; AB#10343), an unhandled fault that ends in a `500`, the
+  store's exception on the audit recorder's Error line; states that a `resultType` outside the enum
   is refused by model binding before the action runs (new test
   `ArchiveMethodFacadeHttpTests.AResultTypeOutsideTheEnum_IsRefusedByModelBinding_400_AndAddsNothing`), that every
   `InvalidOperationException` of a column change answers `400` / `STREAMDATA_ERROR`, and that uploads and downloads of
