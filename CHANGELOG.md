@@ -3,8 +3,8 @@
 ## Unreleased
 
 - AB#9350 Docs: `docs/stream-data-management.md` narrows "the guard's WARN line is the only line at Warning or above" to the
-  controller and the guard, names the engine's activation Error line (no archive id since octo-construction-kit-engine
-  AB#9350 in its message and fields) and lists the lines at Warning or above that can still name the target id: every line
+  controller and the guard, names the engine's activation Error line (its message and fields carry no archive id since
+  octo-construction-kit-engine #405, merged as 5669ad5f) and lists the lines at Warning or above that can still name the target id: every line
   written while the request runs through the ASP.NET Core hosting scope attribute `RequestPath` (exported as a log
   attribute; host level), the engine's other lines (computed column add, rollup activation, rewind and
   recompute-not-started, hidden-column re-validation during the request; backfill, repair and recompute failures in the
