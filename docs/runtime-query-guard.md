@@ -88,7 +88,8 @@ with or without `first`, so `children { totalCount }`, `children(first: 0) { tot
 `children { totalCount pageInfo { hasNextPage } }` cost the same. Its `pageInfo` follows from the total and the paging
 arguments, because the cursors are offsets: `hasNextPage`, `hasPreviousPage`, `startCursor` and `endCursor` are the
 values the item selection reports for the same `first`, `after`, `last` and `before`
-(`ConnectionUtils.ToCountOnlyOctoConnection`). On the server the count differs by filter: without a security, id or
+(`ConnectionUtils.ToCountOnlyOctoConnection`). One exception: `after` without `first` is answered here, while the item
+selection refuses it (`PagingNeeded`). On the server the count differs by filter: without a security, id or
 field filter on the targets, a
 dense origin (more edges than the engine's threshold) is counted on the edge index alone; with such a filter (a
 restricted data permission or a `fieldFilter`) every edge runs an `_id` probe of its target in the count pipeline, which

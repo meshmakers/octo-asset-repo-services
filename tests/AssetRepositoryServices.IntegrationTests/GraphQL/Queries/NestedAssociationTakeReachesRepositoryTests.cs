@@ -7,6 +7,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Collectio
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -95,12 +96,19 @@ public class NestedAssociationTakeReachesRepositoryTests
         countOnly.Takes.Should().AllSatisfy(take => take.Should().Be(0));
         withItems.Takes.Should().NotContain(0);
         countOnly.PageInfos.Should().NotBeEmpty();
-        countOnly.PageInfos.Should().BeEquivalentTo(withItems.PageInfos, $"{form}({paging})");
+        // Compare the serialized JSON: BeEquivalentTo on a JToken walks it as a collection of its children
+        // and never compares the values of a JValue.
+        AsJson(countOnly.PageInfos).Should().Equal(AsJson(withItems.PageInfos), $"{form}({paging})");
         if (paging == "first: 1")
         {
             countOnly.PageInfos.Values.Should().Contain(p => (bool)p["hasNextPage"]!,
                 "the test data has a car with more than one reading, so one page of one has a next page");
         }
+    }
+
+    private static Dictionary<string, string> AsJson(IReadOnlyDictionary<string, JToken> pageInfos)
+    {
+        return pageInfos.ToDictionary(p => p.Key, p => p.Value.ToString(Formatting.None));
     }
 
     private async Task<(IReadOnlyList<int?> Takes, IReadOnlyDictionary<string, JToken> PageInfos)> QueryNestedAsync(

@@ -7,7 +7,8 @@
   target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and
   answers `pageInfo` (`hasNextPage`, `hasPreviousPage`, `startCursor`, `endCursor`) from the total and the paging
   arguments - the cursors are offsets, so the values are the ones the item selection reports for the same `first`,
-  `after`, `last` and `before`. Tests `NestedAssociationTakeReachesRepositoryTests` (the take that reaches the
+  `after`, `last` and `before` (except `after` without `first`, which the item selection refuses with `PagingNeeded`).
+  Tests `NestedAssociationTakeReachesRepositoryTests` (the take that reaches the
   repository for pageInfo selections, and pageInfo of the count-only answer equal to the item selection's on the three
   nested forms), `CountOnlyPageInfoTests` (every combination of total and paging arguments against the item path),
   `NestedAssociationTakeTests`.
