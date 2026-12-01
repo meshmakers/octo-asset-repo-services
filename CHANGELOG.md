@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
+  engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
+  owner download and nobody else with an owner-scoped grant (before, the value was compared as a single string and every
+  owner of such a record was refused). Tests `OwnerSetDataPermissionTests` (test type `SharedCaseFile`): GraphQL query
+  per owner and for a full-scope role, create and owner-list update refused for owner-scoped writers, method gateway
+  (`METHOD_TARGET_NOT_FOUND` for a non-owner, dispatched for a co-owner).
+
 - AB#9760 New: the engine's released-document refusals answer their stable code on GraphQL instead of the generic data
   store error `ASSET1001`: `RELEASED_DOCUMENT_LOCKED` (message 168, or 174 when the caller supplies the number on a range that numbers on
   release; `extensions.messageNumber`, `rtId`, `ckTypeId`,
