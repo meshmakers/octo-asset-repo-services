@@ -84,15 +84,47 @@ internal static class ResolveConnectionContextExtensions
     }
 
     /// <summary>
+    ///     True when a connection field selects <c>totalCount</c> and/or <c>pageInfo</c> and nothing that needs the
+    ///     entities themselves: no <c>items</c>, <c>edges</c>, <c>nodes</c>, <c>aggregation</c> or
+    ///     <c>fieldAggregations</c>; <c>__typename</c> is allowed. Both are answered from the total alone: the cursors
+    ///     of this connection are offsets, so <c>pageInfo</c> (including <c>startCursor</c> and <c>endCursor</c>)
+    ///     follows from the total and the paging arguments
+    ///     (<see cref="ConnectionUtils.ToCountOnlyOctoConnection{TSource, TParent}" />).
+    /// </summary>
+    internal static bool IsCountOrPageInfoOnlySelected(this IResolveFieldContext context)
+    {
+        var subFields = context.SubFields;
+        if (subFields == null)
+        {
+            return false;
+        }
+
+        var countOrPageInfoSelected = false;
+        foreach (var (field, _) in subFields.Values)
+        {
+            if (field.Name.Value == TotalCountFieldName || field.Name.Value == PageInfoFieldName)
+            {
+                countOrPageInfoSelected = true;
+            }
+            else if (field.Name.Value != TypeNameFieldName)
+            {
+                return false;
+            }
+        }
+
+        return countOrPageInfoSelected;
+    }
+
+    /// <summary>
     ///     The page size a nested association connection asks the repository for: 0 - the repository's
-    ///     count-only form, which loads no target document - when the selection is <c>totalCount</c> alone
-    ///     (<see cref="IsTotalCountOnlySelected" />), whatever <c>first</c> says; otherwise <c>first</c>. So
-    ///     <c>first: 0</c>, a larger <c>first</c> and an omitted <c>first</c> behave the same for a count-only
+    ///     count-only form, which loads no target document - when the selection is <c>totalCount</c> and/or
+    ///     <c>pageInfo</c> alone (<see cref="IsCountOrPageInfoOnlySelected" />), whatever <c>first</c> says; otherwise
+    ///     <c>first</c>. So <c>first: 0</c>, a larger <c>first</c> and an omitted <c>first</c> load no target for such a
     ///     selection. Answer such a result with <see cref="ConnectionUtils.ToCountOnlyOctoConnection{TSource, TParent}" />.
     /// </summary>
     internal static int? GetAssociationTake(this IResolveConnectionContext context)
     {
-        return context.IsTotalCountOnlySelected() ? 0 : context.First;
+        return context.IsCountOrPageInfoOnlySelected() ? 0 : context.First;
     }
 
     /// <summary>
