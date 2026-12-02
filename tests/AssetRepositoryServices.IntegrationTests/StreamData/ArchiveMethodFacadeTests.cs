@@ -282,7 +282,7 @@ public class ArchiveMethodFacadeTests
     {
         using var measurements = new DeprecatedCallMeasurements(_fixture.Provider!);
         var studio = WithClientId(Admin(), "octo-studio");
-        var archive = await CreateRawArchiveAsync("Gql10393");
+        var archive = await CreateRawArchiveAsync("GqlDeprecated");
         var missing = OctoObjectId.GenerateNewId();
 
         var deprecated = await _fixture.ExecuteGraphQlAsync(

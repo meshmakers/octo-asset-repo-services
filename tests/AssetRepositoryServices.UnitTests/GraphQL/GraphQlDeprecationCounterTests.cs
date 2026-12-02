@@ -1,7 +1,9 @@
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
 using GraphQL;
+using GraphQL.SystemTextJson;
 using GraphQL.Types;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
@@ -141,7 +143,10 @@ public sealed class GraphQlDeprecationCounterTests : IDisposable
 
         result.Errors.Should().BeNullOrEmpty();
         // the field without its own resolver still reads the source property behind the wrapper
-        result.Data.Should().NotBeNull();
+        var items = JsonDocument.Parse(new GraphQLSerializer().Serialize(result)).RootElement
+            .GetProperty("data").GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("legacy").GetString()).ToList();
+        items.Should().Equal("l", "l");
         _measurements.Should().ContainSingle().Which["field"].Should().Be("ProbeItem.legacy");
     }
 

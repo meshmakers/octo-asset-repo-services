@@ -61,7 +61,10 @@ Two parts, registered in `RuntimeEngineBuilderExtensions.AddGraphQL`:
    built from the container, so also to the per-tenant schemas of `TenantDocumentExecutor`, for HTTP and WebSocket
    requests alike. A field without its own resolver keeps reading its source property behind the wrapper.
 2. `DeprecatedFieldUsageListener` (`AddDocumentListener`) counts once per request in `AfterExecutionAsync`, when the
-   errors of the result are known.
+   errors of the result are known. It is registered after `OctoSessionListener`, so the session commit or abort has
+   run when it counts. Known gap: a request whose session commit or abort throws in `AfterExecutionAsync` is not
+   counted; registering the listener before the session listener would count such a request as `outcome=ok`, which is
+   worse than not counting it.
 
 `DeprecatedFieldUsageTracker` connects them: the wrapper records the selection (response path without list indices
 → field label) in a `ConditionalWeakTable` keyed by the execution context; the listener takes it out and counts.
