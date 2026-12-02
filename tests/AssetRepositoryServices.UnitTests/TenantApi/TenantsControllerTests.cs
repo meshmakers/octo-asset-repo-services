@@ -186,6 +186,49 @@ public class TenantsControllerTests
     }
 
     [Fact]
+    public async Task GetAll_ShowsTheParentOfEveryNestedTenant()
+    {
+        SetupSystemTenantWithRegistry(3,
+            new OctoTenant("top", "top-db", SystemTenantId),
+            new OctoTenant("child", "child-db", "top"),
+            new OctoTenant("grandchild", "grandchild-db", "child"));
+
+        var result = await _controller.GetAll(null);
+
+        var list = result.Should().BeOfType<OkObjectResult>().Subject
+            .Value.Should().BeAssignableTo<IEnumerable<TenantDto>>().Subject.ToList();
+        list.Select(t => (t.TenantId, t.ParentTenantId)).Should().Equal(
+            ("top", SystemTenantId), ("child", "top"), ("grandchild", "child"));
+    }
+
+    [Fact]
+    public async Task GetAll_ShowsTheParentOfEveryNestedTenant_WhenPaged()
+    {
+        SetupSystemTenantWithRegistry(1, new OctoTenant("child", "child-db", "top"));
+
+        var result = await _controller.GetAll(new PagingParams { Skip = 0, Take = 10 });
+
+        result.Should().BeOfType<OkObjectResult>().Subject
+            .Value.Should().BeOfType<PagedResult<TenantDto>>().Subject
+            .List.Should().ContainSingle(t => t.TenantId == "child" && t.ParentTenantId == "top");
+    }
+
+    [Fact]
+    public async Task GetAll_LeavesTheParentEmpty_ForATenantWithoutParent()
+    {
+        SetupSystemTenantWithRegistry(2,
+            new OctoTenant("root", "root-db"),
+            new OctoTenant("child", "child-db", "root"));
+
+        var result = await _controller.GetAll(null);
+
+        var list = result.Should().BeOfType<OkObjectResult>().Subject
+            .Value.Should().BeAssignableTo<IEnumerable<TenantDto>>().Subject.ToList();
+        list.Single(t => t.TenantId == "root").ParentTenantId.Should().BeNull();
+        list.Single(t => t.TenantId == "child").ParentTenantId.Should().Be("root");
+    }
+
+    [Fact]
     public async Task GetAll_Returns403_OnAnyOtherTenant_WithoutTouchingTheRegistry()
     {
         // The registry names every tenant of the installation — on a non-system tenant that would be

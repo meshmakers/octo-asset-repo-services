@@ -31,6 +31,10 @@
   stays answered by the count path and refused by the item path; `docs/runtime-query-guard.md` names the behaviour per
   form. Tests `TopLevelCountOnlyPageInfoTests`, `NestedAssociationTakeReachesRepositoryTests` (indirect forms),
   `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
+- AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
+  tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
+  tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
+
 - AB#10244 Fix: a tenant create with a blueprint (`POST tenants?blueprintId=`, octo-cli `Create -b`) applies the blueprint
   only after the tenant is committed and the platform's base blueprints are installed in it (`TenantCreateBlueprint`
   options: `BaseBlueprintNames`, empty means `System.Identity.Bootstrap`; `BaseBlueprintWait`, default 30 s), the order the
