@@ -1,0 +1,38 @@
+$schema: https://schemas.meshmakers.cloud/runtime-model.schema.json
+dependencies:
+  - System-[2.5,3.0)
+  - System.Identity-[3.0,4.0)
+entities:
+  - rtId: '67000099aaaa7790bbbb0101'
+    ckTypeId: System.Identity/Client
+    rtWellKnownName: starter-agent-client
+    attributes:
+      - id: System/Enabled
+        value: true
+      - id: System.Identity/ClientId
+        value: starter-agent
+      - id: System/Name
+        value: Starter agent
+      - id: System.Identity/ProtocolType
+        value: oidc
+      - id: System.Identity/RequireClientSecret
+        value: true
+      - id: System.Identity/Secrets
+        value: []
+      - id: System.Identity/AllowedGrantTypes
+        value:
+          - client_credentials
+      - id: System.Identity/AllowedScopes
+        value:
+          - octo_agent
+      - id: System.Identity/AllowOfflineAccess
+        value: false
+      - id: System.Identity/RequireConsent
+        value: false
+    associations:
+      - roleId: System.Identity/AssignedRole
+        targetRtId: '67000099aaaa7790bbbb000b'
+        targetCkTypeId: System.Identity/Role
+      - roleId: System.Identity/AssignedRole
+        targetRtId: '67000099aaaa7790bbbb0003'
+        targetCkTypeId: System.Identity/Role

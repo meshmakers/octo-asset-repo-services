@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- AB#10365 Fix: `Models/ValidateCk` (MCP `validate_ck_model`) and `Models/ImportCk` with a source draft (MCP
+  `import_ck_model`) refuse a draft that compiles to an empty model. The compiler reads only `*.yaml` directly in
+  `types/`, `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` and skipped every other file silently,
+  so a draft with `types/room.yml` or `Types/room.yaml` was valid and imported without its types. New errors: 177
+  `CkModelDraftFileNotRead` per skipped YAML file in the `ConstructionKit/` folder (says where it belongs; not for
+  `migrations/` or a compiled `ck-*.yaml`/`ck-*.yml` at the top of the folder) and 176 `CkModelDraftDeclaresNoElements`
+  when the model has no type, record, enum or interface (lists the files not read). Models with only enums, records or
+  interfaces stay valid; ImportCk refuses with `CK_MODEL_COMPILE_FAILED` before anything is cached or queued. Tests
+  `CkModelDraftValidatorTests` (unit) and `CkModelDraftValidationTests` (real compiler). Docs: `docs/ck-model-api.md`.
+
+- AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
+  tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
+  tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
+
+- AB#10244 Fix: a tenant create with a blueprint (`POST tenants?blueprintId=`, octo-cli `Create -b`) applies the blueprint
+  only after the tenant is committed and the platform's base blueprints are installed in it (`TenantCreateBlueprint`
+  options: `BaseBlueprintNames`, empty means `System.Identity.Bootstrap`; `BaseBlueprintWait`, default 30 s), the order the
+  MCP starter path follows. Before, the blueprint ran inside the create transaction, before identity knew the tenant, so
+  the role assignments of System.Ai.Starter were dropped and its builder client had no roles. An unknown blueprint is
+  refused before anything is created; when the base blueprints do not arrive in time (503) or the wait or apply fails (400, with
+  the engine's messages) the tenant this request created is deleted again, never one that existed before. A create
+  without a blueprint does not wait. Tests `TenantsControllerTests` (`Post_WithBlueprint_*`, `Post_WithoutBlueprint_*`)
+  and `CreateTimeBlueprintOrderTests` (controller, engine and MongoDB: both roles after the create, 503 and no tenant
+  left, the separate create-then-install path), `CreateTimeBlueprintApplierTests`.
+
 - AB#9350 Docs: `docs/stream-data-management.md` narrows "the guard's WARN line is the only line at Warning or above" to the
   controller and the guard, names the engine's activation Error line (its message and fields carry no archive id since
   octo-construction-kit-engine #405, merged as 5669ad5f) and lists the lines at Warning or above that can still name the target id: every line
@@ -15,6 +40,7 @@
   `InvalidOperationException` of a column change answers `400` / `STREAMDATA_ERROR`, and that uploads and downloads of
   archive data and dumps (octo-bot-services tus and job endpoints) stay REST, out of scope of the Archive methods (AB#5702).
   No behaviour change.
+
 - AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
   with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
   target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and

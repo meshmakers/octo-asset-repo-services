@@ -1,0 +1,21 @@
+$schema: https://schemas.meshmakers.cloud/runtime-model.schema.json
+dependencies:
+  - System-[2.5,3.0)
+  - System.Identity-[3.0,4.0)
+entities:
+  - rtId: '67000099aaaa7790bbbb000b'
+    ckTypeId: System.Identity/Role
+    rtWellKnownName: TestDataModelManagement
+    attributes:
+      - id: System/Name
+        value: TestDataModelManagement
+      - id: System.Identity/NormalizedName
+        value: TESTDATAMODELMANAGEMENT
+  - rtId: '67000099aaaa7790bbbb0003'
+    ckTypeId: System.Identity/Role
+    rtWellKnownName: TestCommunicationManagement
+    attributes:
+      - id: System/Name
+        value: TestCommunicationManagement
+      - id: System.Identity/NormalizedName
+        value: TESTCOMMUNICATIONMANAGEMENT
