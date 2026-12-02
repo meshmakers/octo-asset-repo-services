@@ -96,8 +96,7 @@ values the item selection reports for the same `first`, `after`, `last` and `bef
 `hasPreviousPage` false), while the item selection fails with `INCOMPLETE_SLICE`. For the direct navigations the
 count runs on the server as described next; for an indirect navigation the engine still walks the association graph
 and matches every target with its filters, but reduces each matched target to its `_id` inside the lookup
-(`MultipleOriginIndirectAssociationsRtQuery`, `take: 0`), so no target document is grouped or returned (before
-`take: 0` failed there, and `includeIndirect` passed `first` on, loading every target without it).
+(`MultipleOriginIndirectAssociationsRtQuery`, `take: 0`), so no target document is grouped or returned.
 On the server the count of a direct navigation differs by filter: without a security, id or
 field filter on the targets, a
 dense origin (more edges than the engine's threshold) is counted on the edge index alone; with such a filter (a
@@ -108,8 +107,7 @@ bounded and never refused.
 
 The same holds for the entry points `runtime.<CkType>` and `runtime.runtimeEntities`: `totalCount` and/or
 `pageInfo` without items are answered by the server-side count (`CountRtEntitiesByTypeAsync`), which loads no document,
-with the `pageInfo` of the item selection for the same paging arguments. Before, only `totalCount` alone took this path,
-and `pageInfo` without `first` loaded every entity of the type.
+with the `pageInfo` of the item selection for the same paging arguments.
 
 Behaviour per form (selection without items and without `first`):
 
@@ -124,9 +122,13 @@ Behaviour per form (selection without items and without `first`):
 `aggregation` and `fieldAggregations` exist only on the typed entity connections (the generic
 `RtEntityGenericDtoConnection` has neither). They are computed in the asset repository from the loaded entities (the
 engine's `CalculateAggregations`), so they cannot be answered without loading them: without `first` they are classified
-like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The caller
-inventory found no GraphQL caller that selects them without `first`. The aggregation and grouping aggregation queries of persisted and transient queries are not
+like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The aggregation and grouping aggregation queries of persisted and transient queries are not
 affected (their rows are aggregates).
+
+**Known gap: the `rows` of a persisted or transient query.** Only `totalCount` alone is answered by the server-side
+count there (`CountRtEntitiesGraphByTypeAsync`). A `rows` selection of `pageInfo` (or `__typename`) alone without `first`
+still runs the row query and loads every row, and the guard classifies it as bounded, so it raises no warning and no
+metric. Select `totalCount` alone to count rows, or page them with `first`.
 
 ## Classification
 
@@ -211,7 +213,9 @@ the ASSET error family until a coded error contract exists; it moves there then.
 ## How to page and count
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
-- Count: select only `totalCount` and/or `pageInfo` (no `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`).
+- Count: on an entity connection (top-level or nested) select only `totalCount` and/or `pageInfo` (no
+  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`). On the `rows` of a persisted or transient query
+  select `totalCount` alone.
 - Aggregate: an `aggregation` or `fieldAggregations` of an entity connection covers the loaded page; page it with `first`
   like `items`.
 

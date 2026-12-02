@@ -35,7 +35,9 @@
   form. Tests `TopLevelCountOnlyPageInfoTests`, `NestedAssociationTakeReachesRepositoryTests` (indirect forms),
   `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
   A selection of `__typename` alone takes the count path as well (it needs no entity and the guard treats it as
-  bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`.
+  bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`. The caller inventory found no GraphQL
+  caller that selects an aggregation without `first`. Known gap, documented: the `rows` of a persisted or transient query
+  take the count path for `totalCount` alone; `pageInfo` or `__typename` alone without `first` still loads every row.
 - AB#10365 Fix: `Models/ValidateCk` (MCP `validate_ck_model`) and `Models/ImportCk` with a source draft (MCP
   `import_ck_model`) refuse a draft that compiles to an empty model. The compiler reads only `*.yaml` directly in
   `types/`, `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` and skipped every other file silently,
