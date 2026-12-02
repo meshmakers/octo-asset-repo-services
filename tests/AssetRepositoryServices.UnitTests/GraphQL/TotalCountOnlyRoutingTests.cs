@@ -71,7 +71,7 @@ public class TotalCountOnlyRoutingTests
     [Fact]
     public async Task TypeQuery_PageInfoWithoutItems_CountsAndFetchesNoEntity()
     {
-        // AB#10286: pageInfo follows from the total and the paging arguments, like totalCount.
+        // pageInfo follows from the total and the paging arguments, like totalCount.
         var options = RtEntityQueryOptions.Create();
         A.CallTo(() => _repository.CountRtEntitiesByTypeAsync(_session, CkTypeId, options)).Returns(3L);
 

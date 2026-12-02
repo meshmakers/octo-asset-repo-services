@@ -257,7 +257,7 @@ public sealed class RuntimeQueryGuardTests : IDisposable
         Measurements(CustomerCkTypeId).Should().BeEmpty("internal calls are not counted");
     }
 
-    // --- AB#10286: pageInfo without items is counted, an aggregation without items is not ---
+    // --- pageInfo without items is counted, an aggregation without items is not ---
 
     [Theory]
     [InlineData("assetRepositoryIntegrationTestCustomer", "pageInfo { hasNextPage }")]

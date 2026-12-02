@@ -153,7 +153,7 @@ public sealed class RuntimeQueryGuardTests : IDisposable
     public void GetShape_AnAggregationOfAnEntityConnectionLoadsTheEntities(string entryPointName,
         string selectedField, bool expected)
     {
-        // AB#10286: aggregation and fieldAggregations of an entity connection are computed from the loaded entities.
+        // Aggregation and fieldAggregations of an entity connection are computed from the loaded entities.
         var entryPoint = Enum.Parse<RuntimeQueryEntryPoint>(entryPointName);
         var context = Context(entryPoint, first: null, selected: selectedField);
 

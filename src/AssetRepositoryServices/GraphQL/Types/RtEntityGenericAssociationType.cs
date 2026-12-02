@@ -128,7 +128,7 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
 
         if (indirectAssociations.Value)
         {
-            // AB#10286: totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
+            // totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
             var take = ctx.GetAssociationTake();
             // Cache key covers all query parameters, see AB#4532
             var cacheKey =

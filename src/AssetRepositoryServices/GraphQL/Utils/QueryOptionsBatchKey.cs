@@ -7,7 +7,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 
 /// <summary>
-///     The part of a DataLoader batch key that stands for the query options of a nested navigation (AB#10285): a
+///     The part of a DataLoader batch key that stands for the query options of a nested navigation: a
 ///     deterministic text of their content, so the navigations of all parent entities with the same arguments share one
 ///     batch loader - one database round trip for the whole batch of origins.
 /// </summary>
@@ -65,8 +65,14 @@ internal static class QueryOptionsBatchKey
         var type = value.GetType();
         if (type.IsEnum || type.IsPrimitive || value is decimal or DateTime or DateTimeOffset or TimeSpan or Guid)
         {
-            builder.Append(type.Name).Append(':')
-                .Append(Convert.ToString(value, CultureInfo.InvariantCulture));
+            // Dates in the round-trip form: the invariant default drops the fraction of a second and the kind, so two
+            // filters a millisecond apart would share one loader.
+            builder.Append(type.Name).Append(':').Append(value switch
+            {
+                DateTime dateTime => dateTime.ToString("O", CultureInfo.InvariantCulture),
+                DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("O", CultureInfo.InvariantCulture),
+                _ => Convert.ToString(value, CultureInfo.InvariantCulture)
+            });
             return;
         }
 

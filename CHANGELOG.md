@@ -17,8 +17,11 @@
   sort and filter lists by reference, so every parent got a batch loader of its own; the key is now a deterministic text
   of the options' content (`QueryOptionsBatchKey`), which also rules out two different option sets sharing a loader on a
   hash collision. A value the key cannot write completely (a foreign type) makes the key unique for that call: no
-  batching, never a shared loader. Pages are unchanged. Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
-  (commands for 2 vs 8 origins, each page of the batch equals the page of that origin alone).
+  batching, never a shared loader. Pages are unchanged. Measured for `associations(...)` and `targets(...)` with
+  `sortOrder` and `fieldFilter`; the typed navigation fields and the other options share the same key, covered by the
+  key's unit tests. Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
+  (commands for 2 vs 8 origins, each page of the batch equals the page of that origin alone). Dates in a filter are
+  keyed in the round-trip form, so filters a millisecond apart never share a loader.
 - AB#10286 Fix: an indirect navigation (`associations(…, includeIndirect: true)` of a typed entity,
   `associations { targets(…, includeIndirect: true) }` of a generic entity) and a top-level `runtime.<CkType>` /
   `runtime.runtimeEntities` connection that select `totalCount` and/or `pageInfo` without items no longer load every
@@ -31,6 +34,8 @@
   stays answered by the count path and refused by the item path; `docs/runtime-query-guard.md` names the behaviour per
   form. Tests `TopLevelCountOnlyPageInfoTests`, `NestedAssociationTakeReachesRepositoryTests` (indirect forms),
   `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
+  A selection of `__typename` alone takes the count path as well (it needs no entity and the guard treats it as
+  bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`.
 - AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
   tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
   tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.

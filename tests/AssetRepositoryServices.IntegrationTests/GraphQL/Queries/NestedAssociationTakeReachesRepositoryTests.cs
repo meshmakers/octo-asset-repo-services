@@ -36,7 +36,7 @@ public class NestedAssociationTakeReachesRepositoryTests
         _fixture.OutputHelper = output;
     }
 
-    // AB#10286: the indirect navigations (includeIndirect: true) of a typed and of a generic entity take the same
+    // The indirect navigations (includeIndirect: true) of a typed and of a generic entity take the same
     // count-only form.
     private static readonly string[] Forms =
         ["TypedNavigation", "GenericOfTypedEntity", "GenericTargets", "IndirectOfTypedEntity", "IndirectGenericTargets"];

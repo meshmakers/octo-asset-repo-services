@@ -9,7 +9,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#10285: a nested connection page with <c>sortOrder</c> (or a <c>fieldFilter</c>) costs the same number of
+///     A nested connection page with <c>sortOrder</c> (or a <c>fieldFilter</c>) costs the same number of
 ///     MongoDB commands for a batch of 2 and of 8 parent entities, like the page without them. The DataLoader key of the
 ///     navigation used <c>RtEntityQueryOptions.GetHashCode()</c>, which hashes the sort and filter lists by reference, so
 ///     every parent got a batch loader of its own (one round trip per origin). The pages themselves are unchanged: each

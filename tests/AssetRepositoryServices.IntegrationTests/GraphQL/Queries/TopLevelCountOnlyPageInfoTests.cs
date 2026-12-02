@@ -14,7 +14,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#10286: a top-level entity connection (<c>runtime.&lt;CkType&gt;</c>, <c>runtime.runtimeEntities</c>) that selects
+///     A top-level entity connection (<c>runtime.&lt;CkType&gt;</c>, <c>runtime.runtimeEntities</c>) that selects
 ///     <c>totalCount</c> and/or <c>pageInfo</c> and no items is answered by the server-side count
 ///     (<c>CountRtEntitiesByTypeAsync</c>), which loads no document - with and without <c>first</c> - and its
 ///     <c>pageInfo</c> equals the one of the item selection for the same paging arguments. Only the tenant repository is
@@ -66,6 +66,22 @@ public class TopLevelCountOnlyPageInfoTests
             countOnly.PageInfo.ToString(Formatting.None).Should()
                 .Be(withItems.PageInfo.ToString(Formatting.None), $"{form}({paging}) {{ {selection} }}");
         }
+    }
+
+    /// <summary>
+    ///     A selection of <c>__typename</c> alone needs no entity either: it takes the count path instead of loading
+    ///     every entity of the type, which the query guard would not see (it treats a selection without items as
+    ///     bounded).
+    /// </summary>
+    [Theory]
+    [InlineData("Typed")]
+    [InlineData("Generic")]
+    public async Task TypeNameAlone_LoadsNoEntity(string form)
+    {
+        var typeNameOnly = await ExecuteAsync(form, "", "__typename");
+
+        typeNameOnly.Calls.Should().Equal([nameof(ITenantRepository.CountRtEntitiesByTypeAsync)],
+            $"{form} {{ __typename }} loads no entity");
     }
 
     [Fact]

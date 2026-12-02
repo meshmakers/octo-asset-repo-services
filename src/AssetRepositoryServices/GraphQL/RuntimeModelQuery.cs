@@ -479,11 +479,11 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
 
     /// <summary>
     ///     The runtime entities of a CK type for a connection field (typed and generic query). AB#8895: a selection of
-    ///     <c>totalCount</c> alone - and since AB#10286 <c>pageInfo</c> with or without it - is answered by
+    ///     <c>totalCount</c> alone - and now <c>pageInfo</c> with or without it - is answered by
     ///     <see cref="ITenantRepository.CountRtEntitiesByTypeAsync" />, a server-side count that loads no document; the
     ///     connection carries no edges and its <c>pageInfo</c> follows from the total and the paging arguments
     ///     (<see cref="ConnectionUtils.ToCountOnlyOctoConnection{TSource, TParent}" />); any other selection runs the
-    ///     item query. AB#8896: the item query counts only
+    ///     item query. The item query counts only
     ///     when the selection needs the total (<see cref="ResolveConnectionContextExtensions.IsTotalCountNeeded" />).
     /// </summary>
     internal static async Task<object> QueryRtEntitiesByTypeAsync(IResolveConnectionContext<object?> arg,
@@ -492,7 +492,7 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
     {
         if (arg.IsCountOrPageInfoOnlySelected())
         {
-            // AB#10286: pageInfo follows from the total and the paging arguments (offset cursors), like totalCount.
+            // pageInfo follows from the total and the paging arguments (offset cursors), like totalCount.
             var totalCount = await tenantRepository.CountRtEntitiesByTypeAsync(session, ckTypeId, queryOptions);
             return ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, object?>(arg, totalCount);
         }

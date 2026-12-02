@@ -527,7 +527,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             if (indirectAssociations.Value)
             {
                 // Create a unique cache key for indirect associations
-                // AB#10286: totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
+                // totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
                 var take = arg.GetAssociationTake();
                 var cacheKey = $"GenericAssocIndirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}";
 

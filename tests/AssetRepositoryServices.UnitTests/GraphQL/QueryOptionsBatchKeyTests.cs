@@ -7,7 +7,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     AB#10285: the batch key of the query options of a nested navigation is equal for equal content - every resolver
+///     The batch key of the query options of a nested navigation is equal for equal content - every resolver
 ///     call builds its own options, and the navigations of all parents with the same arguments must share one batch
 ///     loader - and different for different content, so no navigation is ever answered with another one's arguments.
 /// </summary>
@@ -71,6 +71,25 @@ public class QueryOptionsBatchKeyTests
         }.Select(QueryOptionsBatchKey.Create).ToList();
 
         keys.Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void DatesAMillisecondOrAKindApart_GiveDifferentKeys()
+    {
+        var at = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc);
+        var keys = new object[]
+            {
+                at, at.AddMilliseconds(1), DateTime.SpecifyKind(at, DateTimeKind.Unspecified),
+                new DateTimeOffset(at), new DateTimeOffset(at).AddMilliseconds(1)
+            }
+            .Select(value => QueryOptionsBatchKey.Create(
+                RtEntityQueryOptions.Create().FieldFilter("Time", FieldFilterOperator.GreaterThan, value)))
+            .ToList();
+
+        keys.Should().OnlyHaveUniqueItems();
+        QueryOptionsBatchKey.Create(RtEntityQueryOptions.Create().FieldFilter("Time", FieldFilterOperator.GreaterThan,
+                at.AddMilliseconds(1)))
+            .Should().Be(keys[1]);
     }
 
     [Fact]

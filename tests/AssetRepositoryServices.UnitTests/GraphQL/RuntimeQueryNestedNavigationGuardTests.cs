@@ -458,7 +458,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
     [Fact]
     public void Warn_ALongLivedUserContext_KeepsNoDecisionsOfFinishedExecutions()
     {
-        // AB#9775: a websocket connection keeps one user context for every operation it runs; the decisions of an
+        // A websocket connection keeps one user context for every operation it runs; the decisions of an
         // execution are released with the execution.
         _options.Mode = RuntimeQueryGuardMode.Warn;
         var userContext = UserContext();
@@ -476,7 +476,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
     [Fact]
     public void Enforce_ADecisionOfAnotherExecution_NeverDropsTheRefusalOrTheLogLine()
     {
-        // AB#9775: executions are told apart by the identity of their execution object, never by a hash, so a
+        // Executions are told apart by the identity of their execution object, never by a hash, so a
         // second execution always gets its own decision, its own log line and the refusal.
         _options.Mode = RuntimeQueryGuardMode.Enforce;
         var userContext = UserContext();
@@ -489,6 +489,18 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         second.ErrorId.Should().NotBe(first.ErrorId);
         _logger.Entries.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void ExecutionScope_IsTheExecutionObject_AndFallsBackToTheOperationWithoutOne()
+    {
+        // The tests above run with an execution object per operation, as in production; without one (a context built
+        // by hand) the operation keeps the executions apart.
+        var withExecution = Typed(toOne: false);
+        RuntimeQueryGuard.ExecutionScope(withExecution).Should().BeSameAs(withExecution.ExecutionContext);
+
+        withExecution.ExecutionContext = null!;
+        RuntimeQueryGuard.ExecutionScope(withExecution).Should().BeSameAs(_operation);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -735,12 +747,20 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             Path = path ?? ChildrenPath,
             ResponsePath = responsePath ?? path ?? ChildrenPath,
             RequestServices = _provider,
-            Operation = _operation
+            Operation = _operation,
+            ExecutionContext = ExecutionOf(_operation)
         };
     }
 
     // One operation per test: the parents of a page are resolved within the same operation.
     private GraphQLOperationDefinition _operation = NewOperation();
+
+    // One execution object per operation, as in production; held only as long as its operation is, so the
+    // bound test can see a finished execution released.
+    private static readonly ConditionalWeakTable<GraphQLOperationDefinition, IExecutionContext> Executions = new();
+
+    private static IExecutionContext ExecutionOf(GraphQLOperationDefinition operation) =>
+        Executions.GetValue(operation, _ => A.Fake<IExecutionContext>());
 
     private static GraphQLOperationDefinition NewOperation() => new(new GraphQLSelectionSet([]))
     {

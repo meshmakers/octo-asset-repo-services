@@ -18,7 +18,7 @@ internal class GraphQlUserContext(ClaimsPrincipal? user, ITenantContext tenantCo
     /// <summary>
     ///     The unbounded-query guard's decisions on nested navigations of one execution, keyed by mode, response path
     ///     (without list indices) and the facts of the decision, so a navigation resolved once per parent entity is
-    ///     logged and counted once per execution. AB#9775: the store of an execution is held weakly by the execution
+    ///     logged and counted once per execution. The store of an execution is held weakly by the execution
     ///     object (<see cref="RuntimeQueryGuard.ExecutionScope" />) and released with it, so a user context that lives
     ///     for a whole websocket connection keeps no decisions of finished executions.
     /// </summary>

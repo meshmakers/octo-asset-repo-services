@@ -89,7 +89,7 @@ with or without `first`, so `children { totalCount }`, `children(first: 0) { tot
 `children { totalCount pageInfo { hasNextPage } }` cost the same. Its `pageInfo` follows from the total and the paging
 arguments, because the cursors are offsets: `hasNextPage`, `hasPreviousPage`, `startCursor` and `endCursor` are the
 values the item selection reports for the same `first`, `after`, `last` and `before`
-(`ConnectionUtils.ToCountOnlyOctoConnection`). Two exceptions, both kept on purpose (AB#10286): `after` without
+(`ConnectionUtils.ToCountOnlyOctoConnection`). Two exceptions, both kept on purpose: `after` without
 `first` is answered here, while the item selection of a navigation refuses it (`PagingNeeded`, or `ASSET1007` in
 `Enforce` because items without `first` are unbounded) - a selection that loads nothing has nothing to page; and an
 `after` cursor at or past an origin's total answers an empty page here (no cursors, `hasNextPage` and
@@ -97,7 +97,7 @@ values the item selection reports for the same `first`, `after`, `last` and `bef
 count runs on the server as described next; for an indirect navigation the engine still walks the association graph
 and matches every target with its filters, but reduces each matched target to its `_id` inside the lookup
 (`MultipleOriginIndirectAssociationsRtQuery`, `take: 0`), so no target document is grouped or returned (before
-AB#10286 `take: 0` failed there, and `includeIndirect` passed `first` on, loading every target without it).
+`take: 0` failed there, and `includeIndirect` passed `first` on, loading every target without it).
 On the server the count of a direct navigation differs by filter: without a security, id or
 field filter on the targets, a
 dense origin (more edges than the engine's threshold) is counted on the edge index alone; with such a filter (a
@@ -106,12 +106,12 @@ reads the target on the server and keeps only its `_id` (no dense shortcut), so 
 target read per edge. With a geospatial filter the engine counts on its item path for one item. Such a selection is
 bounded and never refused.
 
-The same holds for the entry points `runtime.<CkType>` and `runtime.runtimeEntities` (AB#10286): `totalCount` and/or
+The same holds for the entry points `runtime.<CkType>` and `runtime.runtimeEntities`: `totalCount` and/or
 `pageInfo` without items are answered by the server-side count (`CountRtEntitiesByTypeAsync`), which loads no document,
 with the `pageInfo` of the item selection for the same paging arguments. Before, only `totalCount` alone took this path,
 and `pageInfo` without `first` loaded every entity of the type.
 
-Behaviour per form of AB#10286 (selection without items and without `first`):
+Behaviour per form (selection without items and without `first`):
 
 | Form | `totalCount` / `pageInfo` | `aggregation` / `fieldAggregations` |
 |---|---|---|
@@ -119,13 +119,13 @@ Behaviour per form of AB#10286 (selection without items and without `first`):
 | indirect navigation of a generic entity (`associations { targets(…, includeIndirect: true) }`) | count-only, loads no target | not in the schema (generic connection) |
 | top-level `runtime.<CkType>` | server-side count, loads no document | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
 | top-level `runtime.runtimeEntities` | server-side count, loads no document | not in the schema (generic connection) |
-| typed navigation field (`children(…)`, direct) | count-only (AB#9832) | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
+| typed navigation field (`children(…)`, direct) | count-only | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
 
 `aggregation` and `fieldAggregations` exist only on the typed entity connections (the generic
 `RtEntityGenericDtoConnection` has neither). They are computed in the asset repository from the loaded entities (the
 engine's `CalculateAggregations`), so they cannot be answered without loading them: without `first` they are classified
 like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The caller
-inventory (AB#10286 comment) found no GraphQL caller that selects them without `first`. The aggregation and grouping aggregation queries of persisted and transient queries are not
+inventory found no GraphQL caller that selects them without `first`. The aggregation and grouping aggregation queries of persisted and transient queries are not
 affected (their rows are aggregates).
 
 ## Classification
@@ -226,8 +226,8 @@ the ASSET error family until a coded error contract exists; it moves there then.
   (one test per abuse case), integration
   `tests/AssetRepositoryServices.IntegrationTests/GraphQL/Queries/RuntimeQueryNestedNavigationGuardTests.cs`
   (`Car.children` to-many, `VehicleReading.parent` to-one, generic targets/definitions, and a test that every
-  connection of entities inside an entity in the real schema is wrapped; AB#10286: indirect count-only forms,
+  connection of entities inside an entity in the real schema is wrapped; indirect count-only forms,
   aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
-- Count-only forms (AB#10286): `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
+- Count-only forms: `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
   navigations, `pageInfo` equal to the item selection), `TopLevelCountOnlyPageInfoTests` (top-level `pageInfo` counted on
   the server, equal to the item selection); engine-mongodb `IndirectAssociationCountOnlyTests`.

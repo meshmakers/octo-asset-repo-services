@@ -80,7 +80,7 @@ internal enum RuntimeQueryBoundReason
 /// <summary>The facts of one query the classification decides on.</summary>
 /// <param name="SelectsItems">
 ///     The selection set selects <c>items</c>, <c>edges</c> or <c>nodes</c> - or, on an entity connection,
-///     <c>aggregation</c> or <c>fieldAggregations</c>, which are computed from the loaded entities (AB#10286).
+///     <c>aggregation</c> or <c>fieldAggregations</c>, which are computed from the loaded entities.
 /// </param>
 /// <param name="IsAggregation">The query is an aggregation or grouping aggregation query.</param>
 /// <param name="First">The <c>first</c> argument, null when absent.</param>
@@ -319,7 +319,7 @@ internal sealed class RuntimeQueryGuard
         {
             // A user context can outlive one execution (a subscription connection, a batched HTTP request), and one
             // response path can carry several type-specific variants of a navigation (fragments on the members of a
-            // union or interface). So the decisions are kept per execution (AB#9775: by the identity of the execution
+            // union or interface). So the decisions are kept per execution (by the identity of the execution
             // object, never a hash, and released with it, so a long-lived connection does not grow them) and the key
             // holds the mode and every fact of the decision: a reused decision is one with exactly these facts, taken
             // in this execution and this mode. The refusal never depends on the store: it follows the mode below.
@@ -445,7 +445,7 @@ internal sealed class RuntimeQueryGuard
     internal static RuntimeQueryShape GetShape(IResolveFieldContext context, RuntimeQueryEntryPoint entryPoint)
     {
         // The keys of SubFields are response keys (aliases); the field name is on the AST node. Fragments are merged.
-        // AB#10286: on an entity connection (not the rows of a stored or transient query) 'aggregation' and
+        // On an entity connection (not the rows of a stored or transient query) 'aggregation' and
         // 'fieldAggregations' are computed in the asset repository from the loaded entities, so they load every
         // matching entity without 'first' just as 'items' do.
         var aggregationLoadsEntities = entryPoint is not (RuntimeQueryEntryPoint.PersistedQueryRows

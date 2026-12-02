@@ -445,7 +445,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         NestedRefusalsOnly(result, "associations");
     }
 
-    // --- AB#10286: indirect navigations, aggregations and 'after' without 'first' ---
+    // --- indirect navigations, aggregations and 'after' without 'first' ---
 
     private static string Nested(string form, string arguments, string selection)
     {
@@ -647,7 +647,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         public Task AfterExecutionAsync(IExecutionContext context) => Task.CompletedTask;
     }
 
-    // AB#9775: the parent pages with first: 1, within every MaxPageSize a test sets, so a refusal can only come from
+    // The parent pages with first: 1, within every MaxPageSize a test sets, so a refusal can only come from
     // the navigation (NestedRefusalsOnly checks that each error ends in 'children').
     private static string Children(string arguments) => $$"""
         {
