@@ -7,6 +7,7 @@ using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
+using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
@@ -45,6 +46,7 @@ public class TenantsController : ControllerBase
     private readonly IDisplayRuleRecomputeService _displayRuleRecomputeService;
     private readonly IScratchTenantMarkerStore _scratchTenantMarkerStore;
     private readonly IOptions<OctoSystemConfiguration> _systemConfiguration;
+    private readonly ICreateTimeBlueprintApplier _createTimeBlueprintApplier;
 
     /// <summary>
     ///     Constructor
@@ -54,9 +56,11 @@ public class TenantsController : ControllerBase
         ILogger<TenantsController> logger, ITenantCapabilityStateReader capabilityStateReader,
         IDisplayRuleRecomputeService displayRuleRecomputeService,
         IScratchTenantMarkerStore scratchTenantMarkerStore,
-        IOptions<OctoSystemConfiguration> systemConfiguration)
+        IOptions<OctoSystemConfiguration> systemConfiguration,
+        ICreateTimeBlueprintApplier createTimeBlueprintApplier)
     {
         _systemConfiguration = systemConfiguration;
+        _createTimeBlueprintApplier = createTimeBlueprintApplier;
         _scratchTenantMarkerStore = scratchTenantMarkerStore;
         _octoService = octoService;
         _distributionEventHubService = distributionEventHubService;
@@ -423,7 +427,13 @@ public class TenantsController : ControllerBase
     ///     <see cref="TenantDatabaseNames.DeriveDefault" />). With a prefix configured, an explicit name that does not
     ///     start with it is refused with the generic conflict (<c>409</c>).
     /// </param>
-    /// <param name="blueprintId">Optional blueprint ID to apply</param>
+    /// <param name="blueprintId">
+    ///     Optional catalog blueprint to apply. An unknown blueprint is refused (400) before anything is created. The
+    ///     tenant is committed first; the blueprint is applied once the platform's base blueprints are installed in it
+    ///     (<see cref="CreateTimeBlueprintOptions" />, default the identity seed, waited for up to 30 s), so its role
+    ///     assignments find their roles. When they do not arrive in time (503) or the apply fails (400), the tenant this
+    ///     request created is deleted again.
+    /// </param>
     /// <param name="scratch">
     ///     Opt-in (AB#7192): create the tenant as a scratch tenant. Only a client-credentials token of this tenant with the
     ///     role <c>TenantManagement</c> is accepted (<c>403</c> otherwise). The tenant records the creating client and
@@ -515,29 +525,28 @@ public class TenantsController : ControllerBase
                 await _scratchTenantMarkerStore.DeleteAsync(normalizedChildTenantId);
             }
 
+            // the blueprint is applied only after the tenant is committed and the platform's base blueprints
+            // (identity roles) are installed - identity hears of the tenant only after the commit, so a blueprint applied
+            // inside the create transaction found none of the roles it assigns. An unknown blueprint is refused before
+            // anything is created.
+            BlueprintId? bpId = null;
+            if (!string.IsNullOrEmpty(blueprintId))
+            {
+                bpId = new BlueprintId(blueprintId);
+                if (!await _createTimeBlueprintApplier.ExistsAsync(bpId))
+                {
+                    return BadRequest(new OperationFailedErrorDto(
+                        $"Blueprint application failed: blueprint '{bpId.FullName}' was not found in the registered " +
+                        "catalogs; no tenant was created."));
+                }
+            }
+
             using var session = await tenantContext.GetAdminSessionAsync();
             session.StartTransaction();
 
             try
             {
-                if (!string.IsNullOrEmpty(blueprintId))
-                {
-                    var bpId = new BlueprintId(blueprintId);
-                    var result = await tenantContext.CreateChildTenantAsync(session, databaseName, childTenantId, bpId);
-
-                    if (result != null && !result.IsSuccess)
-                    {
-                        await session.AbortTransactionAsync();
-                        var messages = result.OperationResult?.Messages?.Select(m => m.MessageText) ?? [];
-                        return BadRequest(new OperationFailedErrorDto(
-                            $"Blueprint application failed: {string.Join(", ", messages)}"));
-                    }
-                }
-                else
-                {
-                    await tenantContext.CreateChildTenantAsync(session, databaseName, childTenantId);
-                }
-
+                await tenantContext.CreateChildTenantAsync(session, databaseName, childTenantId);
                 await session.CommitTransactionAsync();
             }
             catch
@@ -560,6 +569,19 @@ public class TenantsController : ControllerBase
             }
 
             created = true;
+            if (bpId != null)
+            {
+                var refusal = await ApplyCreateTimeBlueprintAsync(tenantContext, childTenantId, normalizedChildTenantId,
+                    bpId);
+                if (refusal != null)
+                {
+                    // The tenant this request created is removed again (never one that existed before: a taken id
+                    // failed the create above), so the marker goes with it.
+                    created = false;
+                    return refusal;
+                }
+            }
+
             return NoContent();
         }
         catch (TenantException e) when (e.IsConflict)
@@ -594,6 +616,89 @@ public class TenantsController : ControllerBase
             }
         }
     }
+
+    /// <summary>
+    ///     the blueprint step of a create, after the tenant is committed. Waits until the platform's base
+    ///     blueprints are installed in the new tenant (bounded, <see cref="CreateTimeBlueprintOptions" />), then applies
+    ///     the blueprint. When the base blueprints do not arrive in time (503) or the apply fails (400), the tenant this
+    ///     request created is deleted again, so no half-set-up tenant is left behind. Returns null on success.
+    /// </summary>
+    private async Task<IActionResult?> ApplyCreateTimeBlueprintAsync(ITenantContext tenantContext,
+        string childTenantId, string normalizedChildTenantId, BlueprintId blueprintId)
+    {
+        // The request's own token is not used: a client that gives up (ingress timeout) must not leave the tenant
+        // between the steps. Every wait is bounded by the options.
+        var missing = await _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(normalizedChildTenantId,
+            CancellationToken.None);
+        if (missing.Count > 0)
+        {
+            var removal = await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ServiceUnavailableErrorDto(
+                $"Blueprint application failed: the platform has not set up tenant '{childTenantId}' in time " +
+                $"(not installed yet: {string.Join(", ", missing)}), so blueprint '{blueprintId.FullName}' was not " +
+                $"applied. {removal} Retry the create in a few minutes."));
+        }
+
+        string failure;
+        try
+        {
+            var result = await _createTimeBlueprintApplier.ApplyAsync(normalizedChildTenantId, blueprintId,
+                CancellationToken.None);
+            if (result.IsSuccess)
+            {
+                _logger.LogInformation(
+                    "Blueprint {BlueprintId} applied to new tenant '{TenantId}': {EntitiesCreated} entities created",
+                    blueprintId, normalizedChildTenantId, result.EntitiesCreated);
+                return null;
+            }
+
+            var messages = result.OperationResult?.Messages?
+                .Where(m => m.MessageLevel >= MessageLevel.Error)
+                .Select(m => m.MessageText).ToList() ?? [];
+            failure = messages.Count > 0 ? string.Join(", ", messages) : "the blueprint service reported a failure";
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Blueprint {BlueprintId} could not be applied to new tenant '{TenantId}'", blueprintId,
+                normalizedChildTenantId);
+            failure = e.Message;
+        }
+
+        var rolledBack = await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
+        return BadRequest(new OperationFailedErrorDto($"Blueprint application failed: {failure}. {rolledBack}"));
+    }
+
+    /// <summary>
+    ///     Deletes the tenant this request created (its create succeeded in this request) after its blueprint step
+    ///     failed, and says what happened in one sentence for the error message. The capability and lifecycle guards of
+    ///     <see cref="Delete" /> do not apply: the tenant is the caller's own, seconds old, and the services that set it
+    ///     up right now stop at the tombstone.
+    /// </summary>
+    private async Task<string> RollBackCreatedTenantAsync(ITenantContext tenantContext, string childTenantId,
+        string normalizedChildTenantId)
+    {
+        try
+        {
+            var dropPending = await DeleteChildTenantCoreAsync(tenantContext, childTenantId, normalizedChildTenantId,
+                overrideForeignOwnership: false);
+            _logger.LogWarning("Rolled back the create of tenant '{TenantId}' after its blueprint step failed{Pending}",
+                normalizedChildTenantId, dropPending != null ? " (database drop pending)" : string.Empty);
+            return $"The tenant '{childTenantId}' was removed again; its id is free once the deletion has settled " +
+                   "(about two minutes).";
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "The create of tenant '{TenantId}' could not be rolled back after its blueprint step " +
+                                "failed; the tenant is left without the blueprint", normalizedChildTenantId);
+            return $"The tenant '{childTenantId}' could not be removed again ({e.Message}); delete it before you " +
+                   "retry.";
+        }
+    }
+
+    /// <summary>503 body: the platform did not finish a step the request depends on in time.</summary>
+    private sealed class ServiceUnavailableErrorDto(string message)
+        : ApiErrorDto(System.Net.HttpStatusCode.ServiceUnavailable, nameof(System.Net.HttpStatusCode.ServiceUnavailable),
+            message);
 
     // POST: {tenantId}/v1/tenants/attach?childTenantId=abc&databaseName=xyz
     /// <summary>
@@ -968,100 +1073,15 @@ public class TenantsController : ControllerBase
                 return capabilityConflict;
             }
 
-            // Mark the tenant as being deleted (durable tombstone) BEFORE dropping its database, so a
-            // concurrent Create serializes against it and returns a retryable 409 instead of racing the
-            // async drop (AB#4348 Phase 3).
-            await _tenantLifecycleStore.MarkDeletingAsync(normalizedTenantId);
-
-            using var session = await tenantContext.GetAdminSessionAsync();
-            session.StartTransaction();
-
-            // Two-phase delete: remove the tenant metadata records first and COMMIT them, then drop
-            // the physical database. Dropping the database while the tenant record is still visible
-            // to other sessions leaves a window in which a concurrent tenant-resolve re-creates the
-            // database via CK-model auto-import (it still finds the committed record), resurrecting
-            // the just-dropped database and poisoning an immediately following tenant Create
-            // (e.g. re-running om_initialize_tenant). Committing the record deletion first makes the
-            // subsequent resolve fail with "tenant does not exist", so the drop is final.
-            // dropStreamData: this is the one caller that removes the tenant for good, so the CrateDB
-            // tables of its archives go with the database (AB#4255). A restore over an existing tenant
-            // only swaps the database and keeps them.
-            var deletion = await tenantContext.DeleteChildTenantMetadataAsync(session, childTenantId,
-                dropStreamData: true, overrideForeignOwnership: overrideForeignOwnership);
-
-            // AB#8807: the tombstone holds the database name and the foreign marker the metadata guard granted the
-            // ownership override for BEFORE the metadata deletion commits. A delete interrupted between that commit
-            // and the drop is then finished by the settle sweep with the same decision - for exactly that marker: the
-            // engine re-checks at every drop and refuses a database another instance re-created under the same name. Should the commit fail, the tenant stays registered and the sweep rolls the tombstone back.
-            await _tenantLifecycleStore.EnsureDeletingAsync(normalizedTenantId, deletion.DatabaseName,
-                deletion.CorrelationId, deletion.OverriddenForeignMarker);
-            await session.CommitTransactionAsync();
-            try
+            var dropPending = await DeleteChildTenantCoreAsync(tenantContext, childTenantId, normalizedTenantId,
+                overrideForeignOwnership);
+            if (dropPending != null)
             {
-                await tenantContext.DropTenantDatabaseAsync(deletion, childTenantId);
-            }
-            catch (TenantException e) when (e.IsDatabaseDropPending)
-            {
-                // AB#8807: the metadata deletion is committed, but the database belongs to another OctoMesh instance
-                // by now, so the engine refused the drop and left the database untouched. The tenant record is gone;
-                // the tombstone stays and the settle sweep retries the drop while it is pending. Uniform conflict
-                // text for the refusal itself (AB#4763); the reason is in the engine's log.
-                _logger.LogWarning(
-                    "Deleted the records of tenant '{TenantId}', but the drop of its database was refused; the delete " +
-                    "stays pending (tombstone) until the database conflict is resolved", normalizedTenantId);
+                // Uniform conflict text for the refusal itself; the reason is in the engine's log.
                 return Conflict(new OperationFailedErrorDto(
-                    $"{e.Message} Tenant '{childTenantId}' was deleted, but its database was not dropped and is " +
+                    $"{dropPending.Message} Tenant '{childTenantId}' was deleted, but its database was not dropped and is " +
                     "left untouched. The deletion stays pending until the database conflict is resolved; until " +
                     "then the tenant id cannot be used again."));
-            }
-
-            await RemoveScratchMarkerAsync(normalizedTenantId);
-
-            // Take the tenant's pending setup retries with it. Otherwise every service's retry loop
-            // keeps calling SetupAsync for a tenant that no longer exists, and that setup re-creates
-            // the database as an empty CkModel+SysLock shell seconds after the drop. Since AB#4762 the
-            // create path no longer reclaims such a shell, so the leftover would permanently block its
-            // own database name behind a deliberately reason-free conflict.
-            // Ordered BEFORE the tombstone removal below: the tombstone is what blocks a re-create of
-            // this tenant id, so removing it first would open a window in which a re-created tenant
-            // still had the old tenant's retry entries driving setup against it.
-            try
-            {
-                var removedRetries = await _tenantSetupRetryStore.ClearAllForTenantAsync(normalizedTenantId);
-                if (removedRetries > 0)
-                {
-                    _logger.LogInformation(
-                        "Removed {Count} pending setup-retry entries of deleted tenant '{TenantId}'",
-                        removedRetries, normalizedTenantId);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Deleted tenant '{TenantId}' but failed to clear its setup-retry entries; a background " +
-                    "retry may re-create its database as an orphan", normalizedTenantId);
-            }
-
-            // The tombstone deliberately STAYS (AB#4829): events and setups already in flight across
-            // the platform can re-seed retry rows and resurrect the just-dropped database as an empty
-            // shell for up to the settle period, and since AB#4762 the create path never reclaims such
-            // a leftover — it would permanently block its own database name. EnsureDeleting upserts the
-            // tombstone (covering legacy tenants MarkDeleting skipped), records the database name the
-            // sweep needs for a re-drop, and restamps the settle clock to start at the drop. The
-            // reconciler's settle sweep then completes the delete (re-drop, retry-row clear, tombstone
-            // removal) roughly 90–120 s later; until then a re-create of this tenant id answers a
-            // retryable 409 via the Deleting guard above. Best-effort: the delete itself has already
-            // happened, and MarkDeleting's tombstone still stands for the sweep.
-            try
-            {
-                await _tenantLifecycleStore.EnsureDeletingAsync(normalizedTenantId, deletion.DatabaseName,
-                    deletion.CorrelationId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Deleted tenant '{TenantId}' but failed to restamp its settle tombstone; the sweep " +
-                    "completes with whatever the tombstone holds", normalizedTenantId);
             }
 
             return Ok();
@@ -1088,6 +1108,112 @@ public class TenantsController : ControllerBase
         }
     }
 
+
+
+    /// <summary>
+    ///     The delete of a child tenant the caller may delete (checked by the caller): durable tombstone, metadata deletion,
+    ///     database drop, scratch marker and setup retries. Shared by <see cref="Delete" /> and
+    ///     the roll-back of a create whose blueprint step failed. Returns the refusal of the database drop when
+    ///     the database belongs to another instance by now (the tenant record is gone, the delete stays pending); null when
+    ///     the tenant is deleted.
+    /// </summary>
+    private async Task<TenantException?> DeleteChildTenantCoreAsync(ITenantContext tenantContext, string childTenantId,
+        string normalizedTenantId, bool overrideForeignOwnership)
+    {
+        // Mark the tenant as being deleted (durable tombstone) BEFORE dropping its database, so a
+        // concurrent Create serializes against it and returns a retryable 409 instead of racing the
+        // async drop.
+        await _tenantLifecycleStore.MarkDeletingAsync(normalizedTenantId);
+
+        using var session = await tenantContext.GetAdminSessionAsync();
+        session.StartTransaction();
+
+        // Two-phase delete: remove the tenant metadata records first and COMMIT them, then drop
+        // the physical database. Dropping the database while the tenant record is still visible
+        // to other sessions leaves a window in which a concurrent tenant-resolve re-creates the
+        // database via CK-model auto-import (it still finds the committed record), resurrecting
+        // the just-dropped database and poisoning an immediately following tenant Create
+        // (e.g. re-running om_initialize_tenant). Committing the record deletion first makes the
+        // subsequent resolve fail with "tenant does not exist", so the drop is final.
+        // dropStreamData: this is the one caller that removes the tenant for good, so the CrateDB
+        // tables of its archives go with the database. A restore over an existing tenant
+        // only swaps the database and keeps them.
+        var deletion = await tenantContext.DeleteChildTenantMetadataAsync(session, childTenantId,
+            dropStreamData: true, overrideForeignOwnership: overrideForeignOwnership);
+
+        // the tombstone holds the database name and the foreign marker the metadata guard granted the
+        // ownership override for BEFORE the metadata deletion commits. A delete interrupted between that commit
+        // and the drop is then finished by the settle sweep with the same decision - for exactly that marker: the
+        // engine re-checks at every drop and refuses a database another instance re-created under the same name. Should the commit fail, the tenant stays registered and the sweep rolls the tombstone back.
+        await _tenantLifecycleStore.EnsureDeletingAsync(normalizedTenantId, deletion.DatabaseName,
+            deletion.CorrelationId, deletion.OverriddenForeignMarker);
+        await session.CommitTransactionAsync();
+        try
+        {
+            await tenantContext.DropTenantDatabaseAsync(deletion, childTenantId);
+        }
+        catch (TenantException e) when (e.IsDatabaseDropPending)
+        {
+            // the metadata deletion is committed, but the database belongs to another OctoMesh instance
+            // by now, so the engine refused the drop and left the database untouched. The tenant record is gone;
+            // the tombstone stays and the settle sweep retries the drop while it is pending.
+            _logger.LogWarning(
+                "Deleted the records of tenant '{TenantId}', but the drop of its database was refused; the delete " +
+                "stays pending (tombstone) until the database conflict is resolved", normalizedTenantId);
+            return e;
+        }
+
+        await RemoveScratchMarkerAsync(normalizedTenantId);
+
+        // Take the tenant's pending setup retries with it. Otherwise every service's retry loop
+        // keeps calling SetupAsync for a tenant that no longer exists, and that setup re-creates
+        // the database as an empty CkModel+SysLock shell seconds after the drop. The
+        // create path no longer reclaims such a shell, so the leftover would permanently block its
+        // own database name behind a deliberately reason-free conflict.
+        // Ordered BEFORE the tombstone removal below: the tombstone is what blocks a re-create of
+        // this tenant id, so removing it first would open a window in which a re-created tenant
+        // still had the old tenant's retry entries driving setup against it.
+        try
+        {
+            var removedRetries = await _tenantSetupRetryStore.ClearAllForTenantAsync(normalizedTenantId);
+            if (removedRetries > 0)
+            {
+                _logger.LogInformation(
+                    "Removed {Count} pending setup-retry entries of deleted tenant '{TenantId}'",
+                    removedRetries, normalizedTenantId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Deleted tenant '{TenantId}' but failed to clear its setup-retry entries; a background " +
+                "retry may re-create its database as an orphan", normalizedTenantId);
+        }
+
+        // The tombstone deliberately STAYS: events and setups already in flight across
+        // the platform can re-seed retry rows and resurrect the just-dropped database as an empty
+        // shell for up to the settle period, and the create path never reclaims such
+        // a leftover — it would permanently block its own database name. EnsureDeleting upserts the
+        // tombstone (covering legacy tenants MarkDeleting skipped), records the database name the
+        // sweep needs for a re-drop, and restamps the settle clock to start at the drop. The
+        // reconciler's settle sweep then completes the delete (re-drop, retry-row clear, tombstone
+        // removal) roughly 90–120 s later; until then a re-create of this tenant id answers a
+        // retryable 409 via the Deleting guard above. Best-effort: the delete itself has already
+        // happened, and MarkDeleting's tombstone still stands for the sweep.
+        try
+        {
+            await _tenantLifecycleStore.EnsureDeletingAsync(normalizedTenantId, deletion.DatabaseName,
+                deletion.CorrelationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Deleted tenant '{TenantId}' but failed to restamp its settle tombstone; the sweep " +
+                "completes with whatever the tombstone holds", normalizedTenantId);
+        }
+
+        return null;
+    }
 
     // GET: {tenantId}/v1/tenants/lifecycle?childTenantId=abc
     /// <summary>

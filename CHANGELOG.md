@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- AB#10244 Fix: a tenant create with a blueprint (`POST tenants?blueprintId=`, octo-cli `Create -b`) applies the blueprint
+  only after the tenant is committed and the platform's base blueprints are installed in it (`TenantCreateBlueprint`
+  options: `BaseBlueprintNames`, default `System.Identity.Bootstrap`; `BaseBlueprintWait`, default 30 s), the order the
+  MCP starter path follows. Before, the blueprint ran inside the create transaction, before identity knew the tenant, so
+  the role assignments of System.Ai.Starter were dropped and its builder client had no roles. An unknown blueprint is
+  refused before anything is created; when the base blueprints do not arrive in time (503) or the apply fails (400, with
+  the engine's messages) the tenant this request created is deleted again, never one that existed before. A create
+  without a blueprint does not wait. Tests `TenantsControllerTests` (`Post_WithBlueprint_*`, `Post_WithoutBlueprint_*`)
+  and `CreateTimeBlueprintOrderTests` (controller, engine and MongoDB: both roles after the create, 503 and no tenant
+  left, the separate create-then-install path, and the engine's refusal 175 of the old order).
+
 - AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
   with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
   target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and

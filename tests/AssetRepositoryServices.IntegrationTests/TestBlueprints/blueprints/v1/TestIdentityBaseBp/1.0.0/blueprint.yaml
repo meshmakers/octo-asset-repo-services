@@ -1,0 +1,7 @@
+$schema: https://schemas.meshmakers.cloud/blueprint-meta.schema.json
+blueprintId: TestIdentityBaseBp-1.0.0
+description: Create-time blueprint order test - stands in for the identity base blueprint; seeds the two roles StarterRolesBp assigns
+ckModelDependencies:
+  - System-[2.5,3.0)
+  - System.Identity-[3.0,4.0)
+seedDataPath: seed-data/entities.yaml
