@@ -79,7 +79,10 @@ internal enum RuntimeQueryBoundReason
 }
 
 /// <summary>The facts of one query the classification decides on.</summary>
-/// <param name="SelectsItems">The selection set selects <c>items</c>, <c>edges</c> or <c>nodes</c>.</param>
+/// <param name="SelectsItems">
+///     The selection set selects <c>items</c>, <c>edges</c> or <c>nodes</c> - or, on an entity connection,
+///     <c>aggregation</c> or <c>fieldAggregations</c>, which are computed from the loaded entities (AB#10286).
+/// </param>
 /// <param name="IsAggregation">The query is an aggregation or grouping aggregation query.</param>
 /// <param name="First">The <c>first</c> argument, null when absent.</param>
 /// <param name="KeyCount">The number of keys of a key lookup (<c>rtId</c> + <c>rtIds</c>), null when it is no key lookup.</param>
@@ -152,7 +155,7 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
         {
             RuntimeQueryBoundReason.FirstAboveLimit => $"'first' is above the limit of {maxPageSize}",
             RuntimeQueryBoundReason.TooManyKeys => $"the key lookup carries more than {maxPageSize} keys without 'first'",
-            _ => "it selects items without 'first'"
+            _ => "it selects items (or an aggregation over them) without 'first'"
         };
         var subject = fieldPath == null
             ? $"The query on CK type '{ckTypeId}'"
@@ -184,6 +187,7 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
 internal sealed class RuntimeQueryGuard
 {
     private static readonly string[] ItemFieldNames = ["items", "edges", "nodes"];
+    private static readonly string[] AggregationFieldNames = ["aggregation", "fieldAggregations"];
 
     private readonly IOptionsMonitor<RuntimeQueryGuardOptions> _options;
     private readonly RuntimeQueryGuardMetrics _metrics;
@@ -441,7 +445,14 @@ internal sealed class RuntimeQueryGuard
     internal static RuntimeQueryShape GetShape(IResolveFieldContext context, RuntimeQueryEntryPoint entryPoint)
     {
         // The keys of SubFields are response keys (aliases); the field name is on the AST node. Fragments are merged.
-        var selectsItems = context.SubFields?.Values.Any(f => ItemFieldNames.Contains(f.Field.Name.StringValue)) == true;
+        // AB#10286: on an entity connection (not the rows of a stored or transient query) 'aggregation' and
+        // 'fieldAggregations' are computed in the asset repository from the loaded entities, so they load every
+        // matching entity without 'first' just as 'items' do.
+        var aggregationLoadsEntities = entryPoint is not (RuntimeQueryEntryPoint.PersistedQueryRows
+            or RuntimeQueryEntryPoint.TransientQueryRows);
+        var selectsItems = context.SubFields?.Values.Any(f =>
+            ItemFieldNames.Contains(f.Field.Name.StringValue) ||
+            (aggregationLoadsEntities && AggregationFieldNames.Contains(f.Field.Name.StringValue))) == true;
         var first = EffectivePageSize(context.GetArgument<int?>("first"));
 
         int? keyCount = null;

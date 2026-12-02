@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- AB#10286 Fix: an indirect navigation (`associations(…, includeIndirect: true)` of a typed entity,
+  `associations { targets(…, includeIndirect: true) }` of a generic entity) and a top-level `runtime.<CkType>` /
+  `runtime.runtimeEntities` connection that select `totalCount` and/or `pageInfo` without items no longer load every
+  target or entity: the indirect navigations ask the engine for its count-only form (take 0), the top-level connections
+  answer `pageInfo` from the server-side count like `totalCount`, with the `pageInfo` of the item selection for the same
+  paging arguments. `aggregation` and `fieldAggregations` of a typed entity connection (top-level and nested; the generic
+  connections have neither) are computed from the loaded entities, so the unbounded query guard now classifies them like
+  `items`: without `first` they are warned in `Warn` and refused with `ASSET1007` in `Enforce` - a caller-visible
+  contract change once `Enforce` is on, none before. `after` without `first`
+  stays answered by the count path and refused by the item path; `docs/runtime-query-guard.md` names the behaviour per
+  form. Tests `TopLevelCountOnlyPageInfoTests`, `NestedAssociationTakeReachesRepositoryTests` (indirect forms),
+  `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
 - AB#10244 Fix: a tenant create with a blueprint (`POST tenants?blueprintId=`, octo-cli `Create -b`) applies the blueprint
   only after the tenant is committed and the platform's base blueprints are installed in it (`TenantCreateBlueprint`
   options: `BaseBlueprintNames`, empty means `System.Identity.Bootstrap`; `BaseBlueprintWait`, default 30 s), the order the

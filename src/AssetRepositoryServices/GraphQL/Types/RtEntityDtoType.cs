@@ -527,7 +527,9 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             if (indirectAssociations.Value)
             {
                 // Create a unique cache key for indirect associations
-                var cacheKey = $"GenericAssocIndirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{arg.First}_{queryOptions.GetHashCode()}";
+                // AB#10286: totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
+                var take = arg.GetAssociationTake();
+                var cacheKey = $"GenericAssocIndirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{queryOptions.GetHashCode()}";
 
                 var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                     cacheKey,
@@ -542,15 +544,18 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                             targetCkId,
                             queryOptions,
                             offset,
-                            arg.First));
+                            take));
 
                 var dataLoaderResult = loader.LoadAsync(arg.Source.ToRtEntityId());
 
-                return dataLoaderResult.Then(resultSet => ConnectionUtils.ToOctoConnection(
-                    resultSet.Items.Select(CreateRtEntityDto),
-                    arg,
-                    resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0,
-                    (int)resultSet.TotalCount));
+                return dataLoaderResult.Then(resultSet => take == 0
+                    ? ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, RtEntityDto>(arg,
+                        resultSet.TotalCount)
+                    : ConnectionUtils.ToOctoConnection(
+                        resultSet.Items.Select(CreateRtEntityDto),
+                        arg,
+                        resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0,
+                        (int)resultSet.TotalCount));
             }
             else
             {
