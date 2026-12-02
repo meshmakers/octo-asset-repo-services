@@ -141,6 +141,10 @@ it up without a human login (identity side: octo-identity-services `CLAUDE.md`, 
   (`DeleteIfMatchesAsync`: only the exact marker this request wrote - creator client and creation time - so a parallel request for the same tenant id
   keeps its own; a create of a taken id answers the generic conflict and leaves the existing marker alone). A create without the flag clears a
   stale marker of an id that is gone; `Attach` does the same; `Delete` and `Detach` remove the marker with the tenant. `IScratchTenantMarkerStore`.
+- `GET tenants/all` carries the `parentTenantId` of every tenant as its registry row names it (a tenant directly
+  below the system tenant names the system tenant; a row without a parent leaves it empty), the same field
+  `GET tenants/descendants` fills from its walk. Tests: `TenantsControllerTests.GetAll_ShowsTheParentOfEveryNestedTenant*`,
+  `GetAll_LeavesTheParentEmpty_ForATenantWithoutParent`.
 - `GET tenants`, `GET tenants/{id}` and `GET tenants/descendants` carry `isScratch`, `scratchCreatorClientId`, `scratchCreatedAtUtc` and
   `scratchAccessRevoked` on the tenant DTO (not `tenants/all`: it would read one marker per tenant of the installation).
 - Tests: `TenantsControllerTests` (user token, token of another tenant, no tenant / no client, creator recorded before the create, taken id, failed

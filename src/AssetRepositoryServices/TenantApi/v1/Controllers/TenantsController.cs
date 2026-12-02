@@ -1196,7 +1196,8 @@ public class TenantsController : ControllerBase
         return new TenantDto
         {
             TenantId = octoTenant.TenantId,
-            Database = octoTenant.DatabaseName
+            Database = octoTenant.DatabaseName,
+            ParentTenantId = octoTenant.ParentTenantId
         };
     }
 
