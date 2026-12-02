@@ -345,6 +345,86 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
     ///     Guard for every case: the serialized response (what REST and MCP return) names neither the server's temp folder
     ///     nor the temp path.
     /// </summary>
+    // ---- AB#10365: a draft that compiles to an empty model --------------------------------------------------------------
+
+    [Fact(Timeout = TestTimeoutMs)]
+    public async Task ADraftWhoseTypeFileTheCompilerSkips_IsInvalid_AndImportCkRefusesIt()
+    {
+        await WithTenantAsync("ckv-empty", TestContext.Current.CancellationToken, async (tenantId, sut, ct) =>
+        {
+            // The real compiler reads only *.yaml directly in types/ etc.: this draft compiles to a model without types.
+            var draft = SourceZip(("ConstructionKit/ckModel.yaml", CkModelYaml),
+                ("ConstructionKit/attributes/attributes.yaml", AttributesYaml),
+                ("ConstructionKit/types/pump.yml", PumpYaml("FlowRate"))).ToArray();
+
+            var validation = await sut.ValidateAsync(tenantId, new MemoryStream(draft), "draft.zip", "application/zip", ct);
+            AssertNoServerPath(validation);
+
+            validation.IsValid.Should().BeFalse();
+            validation.Errors.Should().ContainSingle(e =>
+                e.MessageNumber == CkModelDraftValidator.FileNotReadNumber && e.File == "types/pump.yml");
+            validation.Errors.Should().ContainSingle(e =>
+                e.MessageNumber == CkModelDraftValidator.DeclaresNoElementsNumber &&
+                e.Message.Contains("DraftValidation-1.0.0") && e.Message.Contains("declares no type"));
+
+            var cache = A.Fake<IDistributedCacheService>();
+            var importCk = A.Fake<ICommandClient<ImportCkCommandRequest>>();
+            var controller = CreateController(sut, cache, importCk, tenantId);
+            var result = await controller.ImportCk(new FormFile(new MemoryStream(draft), 0, draft.Length, "file",
+                "draft.zip") { Headers = new HeaderDictionary(), ContentType = "application/zip" });
+
+            var refused = result.Should().BeOfType<ObjectResult>().Subject;
+            refused.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+            var problem = refused.Value.Should().BeOfType<ProblemDetails>().Subject;
+            problem.Extensions["code"].Should().Be(CkModelCompileFailedError.Code);
+            var errors = ((IEnumerable<CkModelValidationMessageDto>)problem.Extensions["errors"]!).ToList();
+            errors.Select(e => e.MessageNumber).Should().Contain(CkModelDraftValidator.DeclaresNoElementsNumber);
+            A.CallTo(cache).MustNotHaveHappened();
+            A.CallTo(importCk).MustNotHaveHappened();
+        });
+    }
+
+    [Fact(Timeout = TestTimeoutMs)]
+    public async Task AnUnknownTopLevelKey_IsASchemaError_NotAnEmptyModel()
+    {
+        await WithTenantAsync("ckv-key", TestContext.Current.CancellationToken, async (tenantId, sut, ct) =>
+        {
+            // 'ckTypes:' instead of 'types:' - the elements schema refuses it (message 27), it is never silently dropped.
+            using var zip = SourceZip(("ckModel.yaml", CkModelYaml), ("attributes/attributes.yaml", AttributesYaml),
+                ("types/pump.yaml", PumpYaml("FlowRate").Replace("\ntypes:", "\nckTypes:", StringComparison.Ordinal)));
+
+            var result = await sut.ValidateAsync(tenantId, zip, "draft.zip", "application/zip", ct);
+
+            result.IsValid.Should().BeFalse();
+            result.Errors.Should().Contain(e => e.MessageNumber == 27 && e.Message.Contains("ckTypes"));
+        });
+    }
+
+    [Fact(Timeout = TestTimeoutMs)]
+    public async Task AModelWithOnlyAnEnum_IsValid()
+    {
+        await WithTenantAsync("ckv-enum", TestContext.Current.CancellationToken, async (tenantId, sut, ct) =>
+        {
+            const string enumsYaml = """
+                $schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+                enums:
+                  - enumId: PumpState
+                    values:
+                      - key: 0
+                        name: Off
+                      - key: 1
+                        name: On
+                """;
+            using var zip = SourceZip(("ckModel.yaml", CkModelYaml), ("enums/pumpState.yaml", enumsYaml),
+                ("CHANGELOG.md", "# Changelog"));
+
+            var result = await sut.ValidateAsync(tenantId, zip, "draft.zip", "application/zip", ct);
+
+            result.Errors.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        });
+    }
+
     private static void AssertNoServerPath(CkModelValidationResponseDto result)
     {
         var json = JsonSerializer.Serialize(result);

@@ -122,7 +122,9 @@ public class ModelsControllerImportCkSourceTests
                 _compiledFolders.Add(root);
                 return Task.FromResult(new CkCompiledModelRoot
                 {
-                    ModelId = new CkModelId(modelId), Dependencies = [new CkModelId("System-2.8.0")]
+                    ModelId = new CkModelId(modelId), Dependencies = [new CkModelId("System-2.8.0")],
+                    // The type of types/pump.yaml: a model without any element is refused (AB#10365).
+                    Types = [new CkCompiledTypeDto { TypeId = new CkTypeId("Pump") }]
                 });
             });
 
@@ -232,6 +234,29 @@ public class ModelsControllerImportCkSourceTests
     }
 
     // ---- compile errors: 400 with the ValidateCk findings, nothing cached or queued ----
+
+    [Fact]
+    public async Task SourceZip_CompilingToAModelWithoutElements_IsRefusedWith400_AndNothingIsCachedOrQueued()
+    {
+        // AB#10365: import_ck_model imported such a draft before; now it is refused like a compile error.
+        A.CallTo(() => _compiler.CompileInMemoryAsync(A<string>._, A<OperationResult>._))
+            .Returns(new CkCompiledModelRoot { ModelId = new CkModelId("Demo-1.0.0") });
+
+        var result = await _controller.ImportCk(Upload(Zip(("ckModel.yaml", CkModelYaml), ("types/pump.yml", PumpType))));
+
+        var refused = result.Should().BeOfType<ObjectResult>().Subject;
+        refused.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        var problem = refused.Value.Should().BeOfType<ProblemDetails>().Subject;
+        problem.Extensions["code"].Should().Be(CkModelCompileFailedError.Code);
+        var errors = problem.Extensions["errors"].Should().BeAssignableTo<IEnumerable<CkModelValidationMessageDto>>()
+            .Subject.ToList();
+        errors.Select(e => e.MessageNumber).Should().BeEquivalentTo(
+            [CkModelDraftValidator.FileNotReadNumber, CkModelDraftValidator.DeclaresNoElementsNumber]);
+        problem.Detail.Should().Contain("types/pump.yml");
+
+        NothingWasCachedOrQueued();
+        _judged.Should().BeEmpty();
+    }
 
     [Fact]
     public async Task SourceZip_WithCompileErrors_IsRefusedWith400_WithTheFindings_AndNothingIsCachedOrQueued()
