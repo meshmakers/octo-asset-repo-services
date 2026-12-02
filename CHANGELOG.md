@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- AB#9775 Fix: the nested query guard keeps its per-navigation decisions per execution, held weakly by the execution
+  object and released with it, so a user context that lives for a whole websocket connection no longer grows them; and
+  executions are told apart by object identity instead of identity hashes, so a hash collision can no longer reuse
+  another operation's decision and drop its log line. Refusals are unchanged (they follow the mode, never the stored
+  decision). The nested guard integration tests page the parents with `first: 1` and assert that every refusal ends in
+  the navigation field, so each nested refusal is proven on its own (the negative `first` case no longer passes through
+  the parent's refusal). Stale comment on the decision scope fixed. Tests
+  `RuntimeQueryNestedNavigationGuardTests` (unit: bound on a long-lived user context, a second execution always logged
+  and refused; integration: `NestedRefusalsOnly`).
 - AB#10285 Fix: a nested connection page with `sortOrder`, `fieldFilter`, a text or attribute search, `ckTypeIds` or
   aggregations costs the same number of MongoDB commands for a batch of parents as without them, instead of about two
   per parent. The DataLoader key of the nested navigations used `RtEntityQueryOptions.GetHashCode()`, which hashes the

@@ -148,7 +148,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result);
         }
         else
         {
@@ -173,7 +173,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         var topLevel = await ExecuteAsync(
             "{ runtime { assetRepositoryIntegrationTestCar(first: -2) { items { rtId } } } }");
 
-        nested.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(nested);
         _fixture.SerializeGraphQl(nested).Should().NotContain(Reading1);
         topLevel.Errors.Should().ContainSingle().Which.Code.Should().Be("ASSET1007");
     }
@@ -211,7 +211,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         // Abuse case: the navigation resolver filters by keys only when it gets one, so this loads every target.
         var result = await ExecuteAsync(Children(lookup));
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result);
         _fixture.SerializeGraphQl(result).Should().NotContain(Reading1);
     }
 
@@ -234,7 +234,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """, """{ "n": 5000 }""", Principal());
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """);
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result, "kids");
         _fixture.SerializeGraphQl(result).Should().NotContain(Reading1);
     }
 
@@ -387,7 +387,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result, "targets");
         }
         else
         {
@@ -415,7 +415,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result, "definitions");
         }
         else
         {
@@ -442,7 +442,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """);
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result, "associations");
     }
 
     // --- AB#10286: indirect navigations, aggregations and 'after' without 'first' ---
@@ -647,10 +647,12 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         public Task AfterExecutionAsync(IExecutionContext context) => Task.CompletedTask;
     }
 
+    // AB#9775: the parent pages with first: 1, within every MaxPageSize a test sets, so a refusal can only come from
+    // the navigation (NestedRefusalsOnly checks that each error ends in 'children').
     private static string Children(string arguments) => $$"""
         {
           runtime {
-            assetRepositoryIntegrationTestCar(first: 10) {
+            assetRepositoryIntegrationTestCar(first: 1) {
               items {
                 children({{arguments}}, ckTypeIds: ["{{ReadingCkTypeId}}"]) {
                   items { ... on AssetRepositoryIntegrationTestVehicleReading { rtId } }
@@ -660,6 +662,14 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
           }
         }
         """;
+
+    // Every error is an ASSET1007 of the navigation itself: its path ends in the navigation field, not in the parent.
+    private static void NestedRefusalsOnly(ExecutionResult result, string navigationField = "children")
+    {
+        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        result.Errors!.Should().OnlyContain(e => e.Path != null && Equals(e.Path.Last(), navigationField),
+            $"the refusal is the navigation's own ({navigationField}), not the parent's");
+    }
 
     private async Task<ExecutionResult> ExecuteAsync(string query)
     {

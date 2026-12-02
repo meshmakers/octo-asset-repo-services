@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using FakeItEasy;
 using FluentAssertions;
@@ -452,6 +453,54 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         _logger.Entries.Should().HaveCount(2);
         _measurements.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Warn_ALongLivedUserContext_KeepsNoDecisionsOfFinishedExecutions()
+    {
+        // AB#9775: a websocket connection keeps one user context for every operation it runs; the decisions of an
+        // execution are released with the execution.
+        _options.Mode = RuntimeQueryGuardMode.Warn;
+        var userContext = UserContext();
+
+        RunExecutions(userContext, 200);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        _logger.Entries.Should().HaveCount(200, "every execution is decided and logged on its own");
+        userContext.NestedNavigationGuardExecutionCount.Should().BeLessThanOrEqualTo(2,
+            "only the execution still referenced by the test may be held");
+    }
+
+    [Fact]
+    public void Enforce_ADecisionOfAnotherExecution_NeverDropsTheRefusalOrTheLogLine()
+    {
+        // AB#9775: executions are told apart by the identity of their execution object, never by a hash, so a
+        // second execution always gets its own decision, its own log line and the refusal.
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+        var userContext = UserContext();
+
+        var first = ((Action)(() => Check(Typed(toOne: false, userContext: userContext)))).Should()
+            .Throw<UnboundedRuntimeQueryException>().Which;
+        _operation = NewOperation();
+        var second = ((Action)(() => Check(Typed(toOne: false, userContext: userContext)))).Should()
+            .Throw<UnboundedRuntimeQueryException>().Which;
+
+        second.ErrorId.Should().NotBe(first.ErrorId);
+        _logger.Entries.Should().HaveCount(2);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RunExecutions(GraphQlUserContext userContext, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _operation = NewOperation();
+            Check(Typed(toOne: false, userContext: userContext));
+        }
+
+        _operation = NewOperation();
     }
 
     [Fact]

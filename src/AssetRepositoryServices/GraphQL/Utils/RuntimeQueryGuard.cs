@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Configuration;
@@ -292,8 +291,8 @@ internal sealed class RuntimeQueryGuard
             or RuntimeQueryEntryPoint.NestedGenericTargets or RuntimeQueryEntryPoint.NestedGenericDefinitions;
 
     // A nested navigation is checked once per parent entity; the decision is taken (logged, counted) once per
-    // response path of the request and repeated for the other parents. In Enforce every parent gets the refusal, with
-    // the same error id, before its load is queued.
+    // execution, mode, response path and facts (CK type, reason, first, keys, limit) and repeated for the other
+    // parents. In Enforce every parent gets the refusal, with the same error id, before its load is queued.
     private void CheckNested(IResolveFieldContext context, RuntimeQueryEntryPoint entryPoint, RuntimeQueryGuardMode mode,
         int maxPageSize)
     {
@@ -318,18 +317,18 @@ internal sealed class RuntimeQueryGuard
         var isFirst = true;
         if (userContext != null)
         {
-            // A user context can outlive one operation (a subscription connection, a batched HTTP request), and one
+            // A user context can outlive one execution (a subscription connection, a batched HTTP request), and one
             // response path can carry several type-specific variants of a navigation (fragments on the members of a
-            // union or interface). So the key holds the operation, the mode and every fact of the decision: a reused
-            // decision is one with exactly these facts, taken in this operation and this mode.
-            var key = string.Join('|', entryPoint, OperationIdentity(context), mode, GetFieldPath(context.ResponsePath),
+            // union or interface). So the decisions are kept per execution (AB#9775: by the identity of the execution
+            // object, never a hash, and released with it, so a long-lived connection does not grow them) and the key
+            // holds the mode and every fact of the decision: a reused decision is one with exactly these facts, taken
+            // in this execution and this mode. The refusal never depends on the store: it follows the mode below.
+            var decisions = userContext.NestedNavigationGuardDecisionsOf(ExecutionScope(context));
+            var key = string.Join('|', entryPoint, mode, GetFieldPath(context.ResponsePath),
                 candidate.CkTypeId, reason, shape.First?.ToString(CultureInfo.InvariantCulture) ?? "-",
                 shape.KeyCount?.ToString(CultureInfo.InvariantCulture) ?? "-", maxPageSize);
-            isFirst = userContext.NestedNavigationGuardDecisions.TryAdd(key, candidate);
-            if (!isFirst)
-            {
-                decision = userContext.NestedNavigationGuardDecisions[key];
-            }
+            decision = decisions.GetOrAdd(key, candidate);
+            isFirst = ReferenceEquals(decision, candidate);
         }
 
         if (isFirst)
@@ -429,10 +428,11 @@ internal sealed class RuntimeQueryGuard
         _ => first
     };
 
-    // The operation being executed: the parsed document and its operation definition are created per execution, so
-    // their identity tells two operations on one user context apart.
-    private static string OperationIdentity(IResolveFieldContext context) =>
-        string.Join(':', RuntimeHelpers.GetHashCode(context.Document), RuntimeHelpers.GetHashCode(context.Operation));
+    // The execution the field belongs to: its execution context is created per execution (a parsed document and its
+    // operation definition may come from a document cache and be shared by executions). Without one (a context built
+    // by hand) the operation definition stands for it.
+    internal static object ExecutionScope(IResolveFieldContext context) =>
+        (object?)context.ExecutionContext ?? (object?)context.Operation ?? context;
 
     // The value of an argument as the executor coerced it (the enum value for an enum argument), null when absent.
     private static object? RawArgument(IResolveFieldContext context, string name) =>
