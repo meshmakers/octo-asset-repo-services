@@ -36,6 +36,15 @@
   `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
   A selection of `__typename` alone takes the count path as well (it needs no entity and the guard treats it as
   bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`.
+- AB#10365 Fix: `Models/ValidateCk` (MCP `validate_ck_model`) and `Models/ImportCk` with a source draft (MCP
+  `import_ck_model`) refuse a draft that compiles to an empty model. The compiler reads only `*.yaml` directly in
+  `types/`, `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` and skipped every other file silently,
+  so a draft with `types/room.yml` or `Types/room.yaml` was valid and imported without its types. New errors: 177
+  `CkModelDraftFileNotRead` per skipped YAML file in the `ConstructionKit/` folder (says where it belongs; not for
+  `migrations/` or a compiled `ck-*.yaml`/`ck-*.yml` at the top of the folder) and 176 `CkModelDraftDeclaresNoElements`
+  when the model has no type, record, enum or interface (lists the files not read). Models with only enums, records or
+  interfaces stay valid; ImportCk refuses with `CK_MODEL_COMPILE_FAILED` before anything is cached or queued. Tests
+  `CkModelDraftValidatorTests` (unit) and `CkModelDraftValidationTests` (real compiler). Docs: `docs/ck-model-api.md`.
 - AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
   tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
   tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
