@@ -127,6 +127,32 @@ Located in versioned API folders:
   - `GET slow-mongo-queries` returns the recent in-memory `SlowQueriesBuffer` entries filtered by `Database == tenantId`; backs the Refinery Studio Diagnostics → Slow Queries page.
   - `GET index-usage` runs MongoDB's `$indexStats` across every non-system collection in the tenant's database, classifies each index as `builtin` / `unused` / `lowUsage` / `used`, and orders Unused first then LowUsage. Query params: `minAgeDays` (default 7), `lowUsageOps` (default 10), `includeUsed` (default false — Builtin/Used are filtered out unless explicitly requested). Delegates to `IIndexUsageService` from the engine; tenant resolution happens inside the service via `ISystemContext`. Backs the Refinery Studio Diagnostics → Index Usage page.
 
+## Tenant create with a blueprint
+
+`POST {tenantId}/v1/tenants?childTenantId=..&blueprintId=<Name>-<version>` (octo-cli `Create -b`) creates the child and
+applies a catalog blueprint to it in one request, in this order:
+
+1. The blueprint must exist in a registered catalog (`ICreateTimeBlueprintApplier.ExistsAsync`); otherwise `400`
+   `Blueprint application failed: ... no tenant was created`, nothing is written.
+2. The tenant is created and **committed without the blueprint**. The platform's services hear of a new tenant only after
+   the commit and set it up then; the identity service seeds the roles and groups (`System.Identity.Bootstrap`).
+3. The request waits until the **base blueprints** are installed in the new tenant (`CreateTimeBlueprintApplier`,
+   options section `TenantCreateBlueprint`: `BaseBlueprintNames`, empty means `["System.Identity.Bootstrap"]`, configured names replace it;
+   `BaseBlueprintWait`, default 30 s; `PollInterval`, default 1 s). A blueprint that assigns those roles (System.Ai.Starter
+   gives its builder client `DataModelManagement` and `CommunicationManagement`) needs them; the engine refuses an
+   identity edge to a missing target (message 175, documented in the blueprint docs of octo-construction-kit-engine).
+4. The blueprint is applied (`IBlueprintService.ApplyBlueprintAsync`, no runtime query time limit). Success: `204`.
+
+The wait plus the apply stay below the ingress timeout (60 s). When the base blueprints are not installed in time the
+answer is `503` (retry later); when the wait or the apply fails it is `400` with the error messages. In each case the
+tenant **this request created** is deleted again through the same path as `DELETE` (`DeleteChildTenantCoreAsync`:
+tombstone, metadata, database, scratch marker, setup retries; the capability and `Creating` guards of `DELETE` are
+skipped for the seconds-old tenant), so no half-set-up tenant is left; its id is free once the deletion has settled. Should that delete fail, the answer says so, and the tenant keeps its scratch marker.
+A create of a taken id fails before the blueprint step (`409`) and never deletes the existing tenant. The steps after the
+commit ignore the request's cancellation, so a client that gives up does not leave the tenant between them. A create
+without `blueprintId` does not wait at all; the MCP starter path (create, then install in a later call) is unchanged.
+Tests: `TenantsControllerTests` (`Post_WithBlueprint_*`, `Post_WithoutBlueprint_*`), `CreateTimeBlueprintOrderTests`.
+
 ## Scratch tenants
 
 `POST {tenantId}/v1/tenants?childTenantId=..&databaseName=..&scratch=true` creates a child as a **scratch tenant**: the creating
