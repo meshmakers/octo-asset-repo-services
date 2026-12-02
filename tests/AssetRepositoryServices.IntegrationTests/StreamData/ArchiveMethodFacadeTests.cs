@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Security.Claims;
 using FakeItEasy;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Collections;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.StreamData.Controllers;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.StreamData.Methods;
 using Meshmakers.Octo.Communication.Contracts;
@@ -271,6 +273,101 @@ public class ArchiveMethodFacadeTests
 
         (await SnapshotAsync(archive))!.Status.Should().Be(CkArchiveStatus.Created);
         (await RollupAsync(rollup)).FrozenUntil.Should().BeNull();
+    }
+
+    // ── octo.graphql.deprecated.calls on the real (tenant) schema ─────────────────────────
+
+    [Fact]
+    public async Task DeprecatedStreamDataMutation_IsCounted_TheMethodAndIntrospectionAreNot()
+    {
+        using var measurements = new DeprecatedCallMeasurements(_fixture.Provider!);
+        var studio = WithClientId(Admin(), "octo-studio");
+        var archive = await CreateRawArchiveAsync("Gql10393");
+        var missing = OctoObjectId.GenerateNewId();
+
+        var deprecated = await _fixture.ExecuteGraphQlAsync(
+            $$"""mutation { streamData { activateArchive(rtId: "{{archive}}") { archiveRtId } } }""", user: studio);
+        var failing = await _fixture.ExecuteGraphQlAsync(
+            $$"""mutation { streamData { activateArchive(rtId: "{{missing}}") { archiveRtId } } }""", user: studio);
+        var method = await _fixture.ExecuteGraphQlAsync(
+            $$"""mutation { runtime { systemStreamDataRawArchives { disable(rtId: "{{archive}}") { invocationId } } } }""",
+            user: studio);
+        var introspection = await _fixture.ExecuteGraphQlAsync(
+            """{ __type(name: "StreamDataMutations") { fields(includeDeprecated: true) { name isDeprecated deprecationReason } } }""",
+            user: studio);
+
+        deprecated.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(deprecated));
+        failing.Errors.Should().NotBeNullOrEmpty();
+        method.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(method));
+        introspection.Errors.Should().BeNullOrEmpty();
+        _fixture.SerializeGraphQl(introspection).Should().Contain("\"isDeprecated\":true");
+
+        measurements.Values.Should().BeEquivalentTo(new[]
+        {
+            Expected("ok"),
+            Expected("error")
+        }, o => o.WithStrictOrdering());
+
+        var values = measurements.Values.SelectMany(m => m.Values).Select(v => v?.ToString() ?? "").ToList();
+        values.Should().NotContain(v => v.Contains(Tenant) || v.Contains("65f0c0ffee65f0c0ffee9055") ||
+                                        v.Contains("archive-admin") || v.Contains(archive.ToString()) ||
+                                        v.Contains(missing.ToString()));
+
+        static Dictionary<string, object?> Expected(string outcome) => new()
+        {
+            ["field"] = "StreamDataMutations.activateArchive",
+            ["operation_type"] = "mutation",
+            ["client_id"] = "octo-studio",
+            ["outcome"] = outcome
+        };
+    }
+
+    private static ClaimsPrincipal WithClientId(ClaimsPrincipal user, string clientId)
+    {
+        var identity = new ClaimsIdentity(user.Claims, "Bearer");
+        identity.AddClaim(new Claim("client_id", clientId));
+        return new ClaimsPrincipal(identity);
+    }
+
+    /// <summary>The measurements of <c>octo.graphql.deprecated.calls</c> of this fixture's provider only.</summary>
+    private sealed class DeprecatedCallMeasurements : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly List<Dictionary<string, object?>> _values = [];
+
+        public DeprecatedCallMeasurements(IServiceProvider provider)
+        {
+            var meterFactory = provider.GetRequiredService<IMeterFactory>();
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (ReferenceEquals(instrument.Meter.Scope, meterFactory) &&
+                    instrument.Name == GraphQlDeprecationMetrics.CallsName)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                lock (_values)
+                {
+                    _values.Add(tags.ToArray().ToDictionary(t => t.Key, t => t.Value));
+                }
+            });
+            _listener.Start();
+        }
+
+        public IReadOnlyList<Dictionary<string, object?>> Values
+        {
+            get
+            {
+                lock (_values)
+                {
+                    return _values.ToList();
+                }
+            }
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     // ── Methods:StreamData:Enabled=false ────────────────────────────────────────────────────────

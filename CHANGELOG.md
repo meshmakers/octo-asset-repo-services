@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- AB#10393 New: counter `octo.graphql.deprecated.calls` (meter `Meshmakers.Octo.GraphQlDeprecation`, Dash0
+  `octo_graphql_deprecated_calls_total`): one increment per executed selection of a deprecated GraphQL field or mutation
+  (a field with a deprecation reason, `@deprecated` in SDL), labels `field` (`<type>.<field>`, capped at 1000 values),
+  `operation_type`, `client_id` (the rules of `octo.rest.deprecated.calls`, shared code from octo-common-services) and
+  `outcome` (`ok`/`error`); never tenant, user, `sub`, argument or token. Introspection, validation failures and
+  not-deprecated fields never count; requests without deprecated fields are unchanged. Needs the octo-common-services
+  package with `DeprecatedCallClientId`. Tests `GraphQlDeprecationCounterTests` (unit) and
+  `ArchiveMethodFacadeTests.DeprecatedStreamDataMutation_IsCounted_TheMethodAndIntrospectionAreNot`. Docs:
+  `docs/graphql-deprecation.md`.
+
 - AB#10365 Fix: `Models/ValidateCk` (MCP `validate_ck_model`) and `Models/ImportCk` with a source draft (MCP
   `import_ck_model`) refuse a draft that compiles to an empty model. The compiler reads only `*.yaml` directly in
   `types/`, `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` and skipped every other file silently,

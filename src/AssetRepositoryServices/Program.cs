@@ -71,8 +71,11 @@ try
     // the AB#5430 failure mode — metrics produced correctly and then dropped on the floor for
     // months. The local registration makes this service's own metrics independent of that package
     // rollout, which is the difference between "works on deploy" and "works two trains later".
-    builder.Services.ConfigureOpenTelemetryMeterProvider(metrics =>
-        metrics.AddMeter(CkModelObservabilityMetrics.MeterName));
+    // the GraphQL deprecation counter (octo.graphql.deprecated.calls) is exported from here, the one place;
+    // its meter belongs to this service only, so it is not registered in octo-common-services' ObservabilityBuilder.
+    builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics
+        .AddMeter(CkModelObservabilityMetrics.MeterName)
+        .AddMeter(GraphQlDeprecationMetrics.MeterName));
 
     // AB#5054: start the *user*-token half of the tenant gate in its migration mode. AB#5054 set
     // TokenValidationParameters.AuthenticationType = "Bearer" (ConfigureJwtBearerOptions), which is
