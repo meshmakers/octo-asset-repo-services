@@ -137,17 +137,17 @@ applies a catalog blueprint to it in one request, in this order:
 2. The tenant is created and **committed without the blueprint**. The platform's services hear of a new tenant only after
    the commit and set it up then; the identity service seeds the roles and groups (`System.Identity.Bootstrap`).
 3. The request waits until the **base blueprints** are installed in the new tenant (`CreateTimeBlueprintApplier`,
-   options section `TenantCreateBlueprint`: `BaseBlueprintNames`, default `["System.Identity.Bootstrap"]`;
+   options section `TenantCreateBlueprint`: `BaseBlueprintNames`, empty means `["System.Identity.Bootstrap"]`, configured names replace it;
    `BaseBlueprintWait`, default 30 s; `PollInterval`, default 1 s). A blueprint that assigns those roles (System.Ai.Starter
    gives its builder client `DataModelManagement` and `CommunicationManagement`) needs them; the engine refuses an
    identity edge to a missing target (message 175, documented in the blueprint docs of octo-construction-kit-engine).
 4. The blueprint is applied (`IBlueprintService.ApplyBlueprintAsync`, no runtime query time limit). Success: `204`.
 
 The wait plus the apply stay below the ingress timeout (60 s). When the base blueprints are not installed in time the
-answer is `503` (retry later); when the apply fails it is `400` with the engine's error messages. In both cases the
+answer is `503` (retry later); when the wait or the apply fails it is `400` with the error messages. In each case the
 tenant **this request created** is deleted again through the same path as `DELETE` (`DeleteChildTenantCoreAsync`:
 tombstone, metadata, database, scratch marker, setup retries; the capability and `Creating` guards of `DELETE` are
-skipped for the seconds-old tenant), so no half-set-up tenant is left; its id is free once the deletion has settled.
+skipped for the seconds-old tenant), so no half-set-up tenant is left; its id is free once the deletion has settled. Should that delete fail, the answer says so, and the tenant keeps its scratch marker.
 A create of a taken id fails before the blueprint step (`409`) and never deletes the existing tenant. The steps after the
 commit ignore the request's cancellation, so a client that gives up does not leave the tenant between them. A create
 without `blueprintId` does not wait at all; the MCP starter path (create, then install in a later call) is unchanged.

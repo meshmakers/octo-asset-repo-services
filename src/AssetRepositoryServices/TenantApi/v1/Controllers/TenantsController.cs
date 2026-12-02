@@ -571,13 +571,14 @@ public class TenantsController : ControllerBase
             created = true;
             if (bpId != null)
             {
-                var refusal = await ApplyCreateTimeBlueprintAsync(tenantContext, childTenantId, normalizedChildTenantId,
-                    bpId);
+                var (refusal, tenantKept) = await ApplyCreateTimeBlueprintAsync(tenantContext, childTenantId,
+                    normalizedChildTenantId, bpId);
                 if (refusal != null)
                 {
                     // The tenant this request created is removed again (never one that existed before: a taken id
-                    // failed the create above), so the marker goes with it.
-                    created = false;
+                    // failed the create above), and its marker goes with it - unless the removal failed and the
+                    // tenant is still there.
+                    created = tenantKept;
                     return refusal;
                 }
             }
@@ -618,30 +619,32 @@ public class TenantsController : ControllerBase
     }
 
     /// <summary>
-    ///     the blueprint step of a create, after the tenant is committed. Waits until the platform's base
-    ///     blueprints are installed in the new tenant (bounded, <see cref="CreateTimeBlueprintOptions" />), then applies
-    ///     the blueprint. When the base blueprints do not arrive in time (503) or the apply fails (400), the tenant this
-    ///     request created is deleted again, so no half-set-up tenant is left behind. Returns null on success.
+    ///     The blueprint step of a create, after the tenant is committed. Waits until the platform's base blueprints are
+    ///     installed in the new tenant (bounded, <see cref="CreateTimeBlueprintOptions" />), then applies the blueprint.
+    ///     When the base blueprints do not arrive in time (503) or the wait or the apply fails (400), the tenant this
+    ///     request created is deleted again, so no half-set-up tenant is left behind. Returns no refusal on success;
+    ///     <c>TenantKept</c> is true when the tenant still exists (success, or a roll-back that failed).
     /// </summary>
-    private async Task<IActionResult?> ApplyCreateTimeBlueprintAsync(ITenantContext tenantContext,
-        string childTenantId, string normalizedChildTenantId, BlueprintId blueprintId)
+    private async Task<(IActionResult? Refusal, bool TenantKept)> ApplyCreateTimeBlueprintAsync(
+        ITenantContext tenantContext, string childTenantId, string normalizedChildTenantId, BlueprintId blueprintId)
     {
         // The request's own token is not used: a client that gives up (ingress timeout) must not leave the tenant
         // between the steps. Every wait is bounded by the options.
-        var missing = await _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(normalizedChildTenantId,
-            CancellationToken.None);
-        if (missing.Count > 0)
-        {
-            var removal = await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ServiceUnavailableErrorDto(
-                $"Blueprint application failed: the platform has not set up tenant '{childTenantId}' in time " +
-                $"(not installed yet: {string.Join(", ", missing)}), so blueprint '{blueprintId.FullName}' was not " +
-                $"applied. {removal} Retry the create in a few minutes."));
-        }
-
         string failure;
         try
         {
+            var missing = await _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(normalizedChildTenantId,
+                CancellationToken.None);
+            if (missing.Count > 0)
+            {
+                var (removed, removal) =
+                    await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
+                return (StatusCode(StatusCodes.Status503ServiceUnavailable, new ServiceUnavailableErrorDto(
+                    $"Blueprint application failed: the platform has not set up tenant '{childTenantId}' in time " +
+                    $"(not installed yet: {string.Join(", ", missing)}), so blueprint '{blueprintId.FullName}' was " +
+                    $"not applied. {removal} Retry the create in a few minutes.")), !removed);
+            }
+
             var result = await _createTimeBlueprintApplier.ApplyAsync(normalizedChildTenantId, blueprintId,
                 CancellationToken.None);
             if (result.IsSuccess)
@@ -649,7 +652,7 @@ public class TenantsController : ControllerBase
                 _logger.LogInformation(
                     "Blueprint {BlueprintId} applied to new tenant '{TenantId}': {EntitiesCreated} entities created",
                     blueprintId, normalizedChildTenantId, result.EntitiesCreated);
-                return null;
+                return (null, true);
             }
 
             var messages = result.OperationResult?.Messages?
@@ -659,23 +662,26 @@ public class TenantsController : ControllerBase
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Blueprint {BlueprintId} could not be applied to new tenant '{TenantId}'", blueprintId,
-                normalizedChildTenantId);
+            // A failed read of the installed blueprints or a failed apply: the tenant goes, as for every other failure.
+            _logger.LogError(e, "The blueprint step of new tenant '{TenantId}' failed ({BlueprintId})",
+                normalizedChildTenantId, blueprintId);
             failure = e.Message;
         }
 
-        var rolledBack = await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
-        return BadRequest(new OperationFailedErrorDto($"Blueprint application failed: {failure}. {rolledBack}"));
+        var (rolledBack, rollBackText) =
+            await RollBackCreatedTenantAsync(tenantContext, childTenantId, normalizedChildTenantId);
+        return (BadRequest(new OperationFailedErrorDto($"Blueprint application failed: {failure}. {rollBackText}")),
+            !rolledBack);
     }
 
     /// <summary>
     ///     Deletes the tenant this request created (its create succeeded in this request) after its blueprint step
     ///     failed, and says what happened in one sentence for the error message. The capability and lifecycle guards of
     ///     <see cref="Delete" /> do not apply: the tenant is the caller's own, seconds old, and the services that set it
-    ///     up right now stop at the tombstone.
+    ///     up right now stop at the tombstone. <c>Removed</c> is false when the delete failed and the tenant is left.
     /// </summary>
-    private async Task<string> RollBackCreatedTenantAsync(ITenantContext tenantContext, string childTenantId,
-        string normalizedChildTenantId)
+    private async Task<(bool Removed, string Text)> RollBackCreatedTenantAsync(ITenantContext tenantContext,
+        string childTenantId, string normalizedChildTenantId)
     {
         try
         {
@@ -683,15 +689,15 @@ public class TenantsController : ControllerBase
                 overrideForeignOwnership: false);
             _logger.LogWarning("Rolled back the create of tenant '{TenantId}' after its blueprint step failed{Pending}",
                 normalizedChildTenantId, dropPending != null ? " (database drop pending)" : string.Empty);
-            return $"The tenant '{childTenantId}' was removed again; its id is free once the deletion has settled " +
-                   "(about two minutes).";
+            return (true, $"The tenant '{childTenantId}' was removed again; its id is free once the deletion has " +
+                          "settled (about two minutes).");
         }
         catch (Exception e)
         {
             _logger.LogError(e, "The create of tenant '{TenantId}' could not be rolled back after its blueprint step " +
                                 "failed; the tenant is left without the blueprint", normalizedChildTenantId);
-            return $"The tenant '{childTenantId}' could not be removed again ({e.Message}); delete it before you " +
-                   "retry.";
+            return (false, $"The tenant '{childTenantId}' could not be removed again ({e.Message}); delete it " +
+                           "before you retry.");
         }
     }
 

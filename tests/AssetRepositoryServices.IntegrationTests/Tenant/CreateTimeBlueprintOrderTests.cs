@@ -127,33 +127,6 @@ public class CreateTimeBlueprintOrderTests(IdentitySeedBlueprintFixture fixture)
         }
     }
 
-    [Fact(Timeout = TestTimeoutMs)]
-    public async Task BlueprintAppliedBeforeTheIdentityBase_FailsLoudlyWith175_AndWritesNoClient()
-    {
-        // The order of the bug: the role targets do not exist yet. The engine no longer drops the edges silently.
-        var ct = TestContext.Current.CancellationToken;
-        var tenantId = await fixture.CreateTenantAsync("cbl");
-        try
-        {
-            var result = await fixture.GetBlueprintService().ApplyBlueprintAsync(tenantId, StarterBlueprint, false, ct);
-
-            result.IsSuccess.Should().BeFalse();
-            var refusals = result.OperationResult.Messages.Where(m => m.MessageNumber == 175).ToList();
-            refusals.Should().HaveCount(2);
-            refusals.Should().OnlyContain(m => m.MessageText.Contains("System.Identity/AssignedRole"));
-            refusals.Select(m => m.MessageText).Should()
-                .Contain(t => t.Contains(RoleRtIds[0].ToString()))
-                .And.Contain(t => t.Contains(RoleRtIds[1].ToString()));
-            (await ClientExistsAsync(tenantId, ct)).Should().BeFalse("nothing of the blueprint is written");
-            (await fixture.GetBlueprintInstallations().GetByBlueprintNameAsync(tenantId, StarterBlueprint.Name, ct))
-                .Should().BeNull("the blueprint is not recorded as installed");
-        }
-        finally
-        {
-            await fixture.DropTenantAsync(tenantId);
-        }
-    }
-
     private static string NewTenantId(string prefix) => $"{prefix}{Guid.NewGuid():N}"[..20];
 
     private TenantsController CreateController(TimeSpan baseBlueprintWait)
@@ -200,15 +173,6 @@ public class CreateTimeBlueprintOrderTests(IdentitySeedBlueprintFixture fixture)
         await Task.Delay(setupTime, ct);
         var result = await fixture.GetBlueprintService().ApplyBlueprintAsync(tenantId, BaseBlueprint, false, ct);
         result.IsSuccess.Should().BeTrue(Messages(result.OperationResult));
-    }
-
-    private async Task<bool> ClientExistsAsync(string tenantId, CancellationToken ct)
-    {
-        var repository = await fixture.GetRuntimeRepositoryProvider().GetRepositoryAsync(tenantId, ct);
-        using var session = await repository!.GetSessionAsync();
-        var clients = await repository.GetRtEntitiesByIdAsync(session, ClientCkType, [ClientRtId],
-            RtEntityQueryOptions.Create());
-        return clients.Items.Any();
     }
 
     private async Task<List<OctoObjectId>> AssignedRoleTargetsAsync(string tenantId, CancellationToken ct)

@@ -1445,4 +1445,51 @@ public class TenantsControllerTests
         unavailable.Value.Should().BeAssignableTo<ApiErrorDto>().Subject.Message.Should()
             .Contain("could not be removed again").And.Contain("mongo down").And.Contain("delete it");
     }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheWaitThrows_Is400_AndDeletesTheTenantItCreated()
+    {
+        GivenBlueprintStep();
+        A.CallTo(() => _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(A<string>._, A<CancellationToken>._))
+            .Throws(new InvalidOperationException("installations unreadable"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<OperationFailedErrorDto>()
+            .Subject.Message.Should().Contain("installations unreadable").And.Contain("was removed again");
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, "child-a"))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Post_ScratchWithBlueprint_WhenTheRollBackFails_KeepsTheMarkerOfTheTenantThatIsLeft()
+    {
+        SignInAsServiceToken();
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, true, false))
+            .Throws(new InvalidOperationException("mongo down"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName, scratch: true);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        // The tenant is still registered, so it keeps its creator and scratch handling.
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteIfMatchesAsync(A<string>._, A<ScratchTenantMarker>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteAsync(A<string>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Post_ScratchWithBlueprint_WhenTheTenantIsRolledBack_RemovesItsMarker()
+    {
+        SignInAsServiceToken();
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName, scratch: true);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteIfMatchesAsync("child-a", A<ScratchTenantMarker>._))
+            .MustHaveHappened();
+    }
 }

@@ -15,12 +15,21 @@ public sealed class CreateTimeBlueprintOptions
     /// <summary>The configuration section.</summary>
     public const string SectionName = "TenantCreateBlueprint";
 
+    /// <summary>The base blueprints waited for when <see cref="BaseBlueprintNames" /> is not configured.</summary>
+    public static readonly IReadOnlyList<string> DefaultBaseBlueprintNames = ["System.Identity.Bootstrap"];
+
     /// <summary>
     ///     The base blueprints the platform's services install into every new tenant, by name (any version), that must be
-    ///     installed before the requested blueprint is applied. Default: the identity seed (roles, groups), which the
-    ///     identity service applies after it is told about the new tenant; a blueprint that assigns those roles needs it.
+    ///     installed before the requested blueprint is applied. Empty (not configured): <see cref="DefaultBaseBlueprintNames" />,
+    ///     the identity seed (roles, groups), which the identity service applies after it is told about the new tenant; a
+    ///     blueprint that assigns those roles needs it. Configured names replace the default (the list starts empty, so the
+    ///     configuration binder does not add to a preset).
     /// </summary>
-    public List<string> BaseBlueprintNames { get; set; } = ["System.Identity.Bootstrap"];
+    public List<string> BaseBlueprintNames { get; set; } = [];
+
+    /// <summary>The names the create waits for: the configured ones, else <see cref="DefaultBaseBlueprintNames" />.</summary>
+    public IReadOnlyList<string> EffectiveBaseBlueprintNames =>
+        BaseBlueprintNames.Count > 0 ? BaseBlueprintNames : DefaultBaseBlueprintNames;
 
     /// <summary>
     ///     How long the create waits for the base blueprints. Together with the apply the request has to stay below the
@@ -79,12 +88,12 @@ public sealed class CreateTimeBlueprintApplier(
         var started = _clock.GetUtcNow();
         while (true)
         {
-            var missing = await MissingAsync(tenantId, settings.BaseBlueprintNames, cancellationToken);
+            var missing = await MissingAsync(tenantId, settings.EffectiveBaseBlueprintNames, cancellationToken);
             if (missing.Count == 0)
             {
                 logger.LogInformation(
                     "Base blueprints {BaseBlueprints} of new tenant '{TenantId}' are installed after {Seconds:F1} s",
-                    string.Join(", ", settings.BaseBlueprintNames), tenantId,
+                    string.Join(", ", settings.EffectiveBaseBlueprintNames), tenantId,
                     (_clock.GetUtcNow() - started).TotalSeconds);
                 return missing;
             }
