@@ -223,7 +223,7 @@ public class CkModelDraftValidatorTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*entries*");
     }
 
-    // ---- AB#10365: a source draft whose elements the compiler never reads -------------------------------------------
+    // ---- A source draft whose elements the compiler never reads -------------------------------------------
 
     [Fact]
     public void EmptyDraftNumbers_AreTheEngineCatalogNumbers()
@@ -245,6 +245,10 @@ public class CkModelDraftValidatorTests
     [InlineData("migrations/scripts/1.0-to-2.0.yml")]
     [InlineData("ck-system.sdk.yaml")]
     [InlineData("ck-greenhouse-1.0.0.yml")]
+    // macOS Finder "Compress" adds __MACOSX/ and AppleDouble files next to the real ones.
+    [InlineData("__MACOSX/types/._room.yaml")]
+    [InlineData("__MACOSX/._ckModel.yaml")]
+    [InlineData("._room.yaml")]
     public void UnreadReason_AFileTheCompilerReadsOrMaySkip_IsNoFinding(string relative)
     {
         CkModelDraftValidator.UnreadReason(relative).Should().BeNull();
@@ -255,10 +259,11 @@ public class CkModelDraftValidatorTests
     [InlineData("types/room.YAML", "rename it to 'types/room.yaml'")]
     [InlineData("types/sub/room.yaml", "move it to 'types/room.yaml'")]
     [InlineData("Types/room.yaml", "use 'types/'")]
+    [InlineData("Migrations/migration-meta.yaml", "use 'migrations/'")]
     [InlineData("type/room.yaml", "the folder 'type/' is not read")]
     [InlineData("room.yaml", "files at the top of ConstructionKit/ are not read")]
     [InlineData("model.yml", "files at the top of ConstructionKit/ are not read")]
-    // Odin's condition: only a compiled model at the TOP of the folder is exempt, never one inside a folder.
+    // Only a compiled model at the TOP of the folder is exempt, never one inside a folder.
     [InlineData("types/ck-room.yml", "rename it to 'types/ck-room.yaml'")]
     [InlineData("types/sub/ck-room.yaml", "move it to 'types/ck-room.yaml'")]
     [InlineData("other/ck-room.yaml", "the folder 'other/' is not read")]
@@ -272,7 +277,8 @@ public class CkModelDraftValidatorTests
     {
         using var zip = Zip(("ConstructionKit/ckModel.yaml", "m"), ("ConstructionKit/types/room.yaml", "t"),
             ("ConstructionKit/types/sensor.yml", "t"), ("ConstructionKit/CHANGELOG.md", "c"),
-            ("ConstructionKit/ck-greenhouse.yaml", "compiled"), ("types/outside.yaml", "t"));
+            ("ConstructionKit/ck-greenhouse.yaml", "compiled"), ("types/outside.yaml", "t"),
+            ("__MACOSX/ConstructionKit/types/._room.yaml", "appledouble"));
 
         var unread = CkModelDraftValidator.FindUnreadYamlFiles(zip, "ConstructionKit/");
 
@@ -285,7 +291,7 @@ public class CkModelDraftValidatorTests
     public async Task TryCompileSource_AModelWithoutElements_IsRefused_AndNamesTheMissingTypesAndTheSkippedFile()
     {
         // The draft of the counted run: ckModel.yaml plus a type file the compiler skips (.yml) - it compiles to an
-        // empty model, which validate_ck_model passed and import_ck_model imported before AB#10365.
+        // empty model, which validate_ck_model passed and import_ck_model imported before this check.
         var validator = Validator(new CkCompiledModelRoot { ModelId = new CkModelId("Greenhouse", "1.0.0") });
         var upload = ZipBytes(("ckModel.yaml", "m"), ("types/room.yml", "t"));
 

@@ -79,14 +79,14 @@ public sealed class CkModelDraftValidator(
     public const string DetailParameter = "detail";
 
     /// <summary>
-    ///     Message number of a source draft that compiles to no type, record, enum or interface (AB#10365):
+    ///     Message number of a source draft that compiles to no type, record, enum or interface:
     ///     CkModelDraftDeclaresNoElements of the construction kit engine message catalog. Parameters <c>modelId</c> and
     ///     <c>detail</c>.
     /// </summary>
     public const int DeclaresNoElementsNumber = 176;
 
     /// <summary>
-    ///     Message number of a YAML file of a source draft that the compiler does not read (AB#10365):
+    ///     Message number of a YAML file of a source draft that the compiler does not read:
     ///     CkModelDraftFileNotRead of the construction kit engine message catalog. Parameters <c>file</c> (relative to
     ///     <c>ConstructionKit/</c>) and <c>detail</c>.
     /// </summary>
@@ -230,7 +230,7 @@ public sealed class CkModelDraftValidator(
         {
             ExtractSource(zip, prefix, sourceRoot);
 
-            // AB#10365: the compiler skips every file it does not look for without a word, so a draft whose element
+            // The compiler skips every file it does not look for without a word, so a draft whose element
             // files are misplaced compiles to an empty model. Name each of them before the compile.
             var unread = FindUnreadYamlFiles(zip, prefix);
             foreach (var file in unread.Where(f => f.InsideRoot))
@@ -528,7 +528,7 @@ public sealed class CkModelDraftValidator(
     internal sealed record UnreadFile(string File, string Reason, bool InsideRoot);
 
     /// <summary>
-    ///     The <c>.yaml</c>/<c>.yml</c> files of the zip that the compiler will not read (AB#10365). It reads
+    ///     The <c>.yaml</c>/<c>.yml</c> files of the zip that the compiler will not read. It reads
     ///     <c>ckModel.yaml</c> and the files ending exactly in <c>.yaml</c> directly inside
     ///     <see cref="ElementFolders" /> (folder names case-sensitive, as on the Linux server), and the migrations from
     ///     <c>migrations/</c>; everything else is skipped without a message. Not listed: files that are no YAML
@@ -549,6 +549,11 @@ public sealed class CkModelDraftValidator(
             if (string.IsNullOrEmpty(entry.Name) ||
                 !(extension.Equals(".yaml", StringComparison.OrdinalIgnoreCase) ||
                   extension.Equals(".yml", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (IsArchiverMetadata(name.Split('/', StringSplitOptions.RemoveEmptyEntries)))
             {
                 continue;
             }
@@ -577,7 +582,7 @@ public sealed class CkModelDraftValidator(
     internal static string? UnreadReason(string relative)
     {
         var segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0 || segments[0] == "migrations")
+        if (segments.Length == 0 || segments[0] == "migrations" || IsArchiverMetadata(segments))
         {
             return null;
         }
@@ -610,11 +615,19 @@ public sealed class CkModelDraftValidator(
                 : $"only files ending in .yaml are read; rename it to '{target}'";
         }
 
-        var known = ElementFolders.FirstOrDefault(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase));
+        var known = ElementFolders.Append("migrations")
+            .FirstOrDefault(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase));
         return known != null
             ? $"folder names are case-sensitive: '{folder}/' is not read, use '{known}/'"
             : $"the folder '{folder}/' is not read; element files belong directly in {ElementFolderList}";
     }
+
+    /// <summary>
+    ///     Metadata an archiver adds next to the real files, never part of the model: the <c>__MACOSX/</c> folder and
+    ///     AppleDouble files (<c>._room.yaml</c>) of the macOS Finder's "Compress".
+    /// </summary>
+    internal static bool IsArchiverMetadata(IReadOnlyList<string> segments) =>
+        segments[0] == "__MACOSX" || segments[^1].StartsWith("._", StringComparison.Ordinal);
 
     /// <summary>True when the compiled model has no type, record, enum or interface (attributes alone are no model).</summary>
     internal static bool DeclaresNoElements(CkCompiledModelRoot model) =>
@@ -623,7 +636,7 @@ public sealed class CkModelDraftValidator(
 
     internal static CkModelValidationMessageDto FileNotRead(UnreadFile file)
     {
-        var text = $"The file '{file.File}' of the CK model draft is not read by the compiler: {file.Reason}.";
+        var text = $"The file '{file.File}' of the CK model draft is not read by the compiler: {file.Reason}";
         return new CkModelValidationMessageDto
         {
             MessageNumber = FileNotReadNumber, Level = nameof(MessageLevel.Error), File = file.File,
@@ -645,7 +658,7 @@ public sealed class CkModelDraftValidator(
         }
 
         var text = $"The CK model draft '{modelId}' declares no type, record, enum or interface, so it would import " +
-                   $"an empty model: {detail}.";
+                   $"an empty model: {detail}";
         return new CkModelValidationMessageDto
         {
             MessageNumber = DeclaresNoElementsNumber, Level = nameof(MessageLevel.Error), ElementPath = modelId,

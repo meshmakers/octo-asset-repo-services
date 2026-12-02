@@ -341,11 +341,7 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
         });
     }
 
-    /// <summary>
-    ///     Guard for every case: the serialized response (what REST and MCP return) names neither the server's temp folder
-    ///     nor the temp path.
-    /// </summary>
-    // ---- AB#10365: a draft that compiles to an empty model --------------------------------------------------------------
+    // ---- A draft that compiles to an empty model --------------------------------------------------------------
 
     [Fact(Timeout = TestTimeoutMs)]
     public async Task ADraftWhoseTypeFileTheCompilerSkips_IsInvalid_AndImportCkRefusesIt()
@@ -425,6 +421,10 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
         });
     }
 
+    /// <summary>
+    ///     Guard for every case: the serialized response (what REST and MCP return) names neither the server's temp folder
+    ///     nor the temp path.
+    /// </summary>
     private static void AssertNoServerPath(CkModelValidationResponseDto result)
     {
         var json = JsonSerializer.Serialize(result);

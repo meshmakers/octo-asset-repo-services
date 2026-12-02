@@ -123,7 +123,7 @@ public class ModelsControllerImportCkSourceTests
                 return Task.FromResult(new CkCompiledModelRoot
                 {
                     ModelId = new CkModelId(modelId), Dependencies = [new CkModelId("System-2.8.0")],
-                    // The type of types/pump.yaml: a model without any element is refused (AB#10365).
+                    // The type of types/pump.yaml: a model without any element is refused.
                     Types = [new CkCompiledTypeDto { TypeId = new CkTypeId("Pump") }]
                 });
             });
@@ -238,7 +238,7 @@ public class ModelsControllerImportCkSourceTests
     [Fact]
     public async Task SourceZip_CompilingToAModelWithoutElements_IsRefusedWith400_AndNothingIsCachedOrQueued()
     {
-        // AB#10365: import_ck_model imported such a draft before; now it is refused like a compile error.
+        // import_ck_model imported such a draft before; now it is refused like a compile error.
         A.CallTo(() => _compiler.CompileInMemoryAsync(A<string>._, A<OperationResult>._))
             .Returns(new CkCompiledModelRoot { ModelId = new CkModelId("Demo-1.0.0") });
 
