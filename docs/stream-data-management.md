@@ -75,7 +75,7 @@ Time-series data support (`StreamData/`):
 
     | REST | Method | Parameters | Success | Differences |
     |---|---|---|---|---|
-    | `POST archives/{id}/computed-columns?name=&formula=&resultType=&indexed=` | `System.StreamData/Archive.AddComputedColumn-1` | `name`, `formula`, `resultType` (by member name, `ArchiveColumnChanges.ResultTypeOf`), `indexed` (default `true`) | `204` | none for valid input; a `resultType` number outside the enum is `400` problem details `METHOD_VALIDATION_FAILED` (field `resultType`) instead of an engine error |
+    | `POST archives/{id}/computed-columns?name=&formula=&resultType=&indexed=` | `System.StreamData/Archive.AddComputedColumn-1` | `name`, `formula`, `resultType` (by member name, `ArchiveColumnChanges.ResultTypeOf`), `indexed` (default `true`) | `204` | none for valid input; a `resultType` value outside the enum never reaches the action over HTTP: model binding refuses it and `[ApiController]` answers `400` validation problem details for `resultType` (no `code`), on both paths, as before; the method's own check (`400` `METHOD_VALIDATION_FAILED`, field `resultType`) answers only a caller of the method itself |
     | `POST archives/{id}/columns?path=&indexed=` | `System.StreamData/Archive.AddColumn-1` | `path`, `indexed` (default `false`) | `204` | none; a path that reaches a Hidden attribute stays `400` with the engine message |
     | `DELETE archives/{id}/computed-columns/{name}` | `System.StreamData/Archive.RemoveComputedColumn-1` | `name` | `204` | none (an unknown column stays a no-op `204`) |
     | `PUT archives/{id}/computed-columns/{name}?formula=` | `System.StreamData/Archive.UpdateComputedColumnFormula-1` | `name`, `formula` | `204` | an unknown column: `400` with the engine message instead of an unhandled `500` |
@@ -91,8 +91,9 @@ Time-series data support (`StreamData/`):
     `METHOD_TARGET_NOT_FOUND` `400` with the not-found message, `STREAMDATA_NOT_ENABLED` `400` with the endpoint's message;
     `METHOD_FORBIDDEN` `403` problem details (a token of another tenant with reason `tenant-not-allowed`, a caller without
     the role behind the REST policy, a data permission that refuses the archive - new, the direct call had none). The handler
-    turns the engine's plain refusal of an unknown computed column into `STREAMDATA_ERROR`; the fallback's direct call does the
-    same (`ArchiveColumnChanges.RefusingUnknownColumnsAsync`), so both paths answer `400`. With the switch off, or in a tenant
+    turns every `InvalidOperationException` of the engine's column change into `STREAMDATA_ERROR` with its message (the
+    known case is the engine's plain refusal of an unknown computed column); the fallback's direct call does the same
+    (`ArchiveColumnChanges.RefusingUnknownColumnsAsync`), so both paths answer `400` with that message. With the switch off, or in a tenant
     whose System.StreamData is older than 1.28.0, the endpoints keep their direct call behind the fallback guard (below). The
     deprecated GraphQL column mutations are unchanged (they still call the engine directly). Data access beyond the
     target archive: none - the methods read and change only the target archive, its CrateDB table and its recompute jobs. Tests:
@@ -138,6 +139,11 @@ Time-series data support (`StreamData/`):
     `insertTimeRange` (data plane), the reads `rollups`, `coverage`, `recompute-jobs`, and `rollups/validate`,
     `POST rollups/repair`, `GET rollups/repair/{requestId}` (tenant-wide diagnostics with a queued repair request). The
     deprecated `streamData` GraphQL mutations keep their `@deprecated` reason naming the method; they get no HTTP headers.
+    **Uploads and downloads stay REST (out of scope of the Archive methods):** the file transfer of archive data and dumps
+    runs in octo-bot-services and is not part of this migration - the tus upload endpoint `{tenantId}/v1/tus-upload`, the
+    job endpoints `export-archive-data`, `import-archive-data-from-upload`, `dump-repository`, `restore-from-upload` and the
+    job `download` (the export, import, dump and restore operations themselves are `System.Bot` `TenantRepository` methods,
+    `docs/method-gateway.md`). They get no deprecation attribute here.
     A new facade endpoint gets the attribute and goes into the endpoint list of the test. Test:
     `IntegrationTests/StreamData/StreamDataRestDeprecationTests`, a TestServer with the real controllers, policies and the
     registrations of the service (`AddObservability()`, `AddOctoApiVersioningAndDocumentation()`): headers with and without the
@@ -165,17 +171,48 @@ Time-series data support (`StreamData/`):
     `fallback`, the method id the call stands for, outcome `SUCCESS`, the refusal code, the `STREAMDATA_*` code of an engine
     refusal, `CALLER_CANCELLED` or `METHOD_HANDLER_FAILED`; no handler instance. And it logs **one WARN line**
     `<operation> in tenant <tenant> ran on the fallback of <method id> (<reason>), invocation <id>: <outcome>` with the reason
-    `switch-off`, `method-not-declared` or `not-routed`; never the target id, parameters, user or token. That WARN line is the
-    only line at Warning or above for the call: when the engine refuses it (`400`), the endpoint logs the refusal at Debug
-    with the exception type only; the target id and the engine message stay in the body of the answer. **Strict audit**
+    `switch-off`, `method-not-declared` or `not-routed`; its message and fields never carry the target id, parameters, user
+    or token (the request's logging scope does, see below). That WARN line is the
+    only line of the controller and the guard at Warning or above for the call: when the engine refuses it (`400`), the endpoint
+    logs the refusal at Debug with the exception type only; the target id and the engine message stay in the body of the
+    answer. Below the controller, a failed table provisioning on activate or retry logs an engine Error line without the
+    archive id or the engine message in its message or fields (octo-construction-kit-engine
+    `docs/archive-lifecycle-logging.md`; the method path writes the same line). **The target id still reaches these lines at
+    Warning or above:**
+    - **Every line written while the request runs carries the route in its logging scope.** ASP.NET Core's hosting scope
+      adds `RequestPath` (for example `/<tenant>/v1/streamdata/archives/<id>/activate`) to each such line, the guard's WARN
+      line and the engine's provisioning Error line included, and the log export ships it as a log attribute. The "no
+      target id" of those two lines therefore holds for their message and fields, not for the exported record. This comes
+      from the host's scope and applies to every endpoint with an id in its route. Lines of background jobs (recompute, backfill, repair runs) are not
+      written under the request and do not get this scope; their own fields are listed below.
+    - **Engine lines** (octo-construction-kit-engine `src/Runtime.Engine/StreamData/`; the engine doc's "Not covered" names
+      them as computed columns, hidden-column re-validation and rollup watermarks). Among them, during the request:
+      `ArchiveLifecycleService` logs an Error when the physical column of `POST archives/{id}/computed-columns` fails
+      (column and archive id, the exception can name the table) and Warning lines in the rollup activation steps
+      (non-positive bucket size, failed persist of the derived columns; rollup id) and the hidden-column re-validation and
+      redaction (archive id); `RollupArchiveLifecycleService` a Warning on every successful `POST archives/{id}/rewind`
+      (rollup id, watermarks); `RecomputeOrchestrator` a Warning when `POST archives/{id}/recompute` does not start (rollup
+      id and reason). In the background jobs the calls start: `ComputedColumnBackfillRunner` Errors when a repair or a
+      backfill (also of a formula change) fails and a Warning when the failed backfill cannot be recorded (column and archive
+      id, with the exception); `RecomputeOrchestrator` Error and Warning lines of a failed, retried, parked or recovered
+      recompute range or job (rollup id, some with the exception). This list is not exhaustive.
+    - **Unhandled faults**: a fault that neither the controller nor the guard turns into an answer (anything other than a
+      stream-data refusal or, where the endpoint catches it, a `ConfigurationException`, which answers `400` without a log
+      line) ends in a `500` that the host logs at Error with the exception, whose message can name the table (derived from
+      the id).
+    - **Audit recorder**: when the audit event cannot be written it logs an Error line with method id, invocation id,
+      tenant and outcome and the store's exception; its own fields carry no target id, the store's exception message is not
+      filtered.
+
+    **Strict audit**
     (`Methods:Audit:FailCallOnAuditFailure`, or the tenant in `FailCallOnAuditFailureTenants`): when the audit event of a call
     that ran cannot be written, the answer is `METHOD_OUTCOME_UNKNOWN` (REST `500` problem details, the mutation's error),
     the answer of the method path's audit filter - for a call that succeeded and for an engine refusal (the method handler
     answers it as a `STREAMDATA_*` failure, which the filter does not count as "not executed"). A refusal of the guard itself
     (caller tenant, data permission) did not run and stays the refusal. There is no option to turn the guard off. Tests:
     `IntegrationTests/StreamData/ArchiveMethodFallbackGuardTests` (both abuse cases on every REST endpoint, the mutations, the
-    recompute and backfill mutations, the old answers, the WARN line and no target id at Warning or above on an engine
-    refusal, strict audit for an executed call and an engine refusal),
+    recompute and backfill mutations, the old answers, the WARN line and no target id in the formatted message of a line at
+    Warning or above on an engine refusal, strict audit for an executed call and an engine refusal),
     `ArchiveMethodFacadeHttpTests` (a foreign token through the real MVC pipeline without the tenant gate).
   - **Computed columns queue their backfill.** `POST .../computed-columns` (add) and
     `PUT .../computed-columns/{name}` (formula change), like the GraphQL mutations `addComputedColumn` /

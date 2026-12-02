@@ -132,6 +132,37 @@ public class ArchiveMethodFacadeHttpTests(ArchiveMethodFacadeFixture fixture)
         }
     }
 
+    /// <summary>
+    ///     A <c>resultType</c> number outside the enum never reaches the action over HTTP: ASP.NET Core model binding refuses
+    ///     the undefined enum value and <c>[ApiController]</c> answers <c>400</c> validation problem details for the field
+    ///     (no <c>METHOD_VALIDATION_FAILED</c> code), on the method path and on the fallback; nothing is added. The method's
+    ///     own validation of the number (<c>ColumnMethodFacadeTests</c>) only answers a caller that bypasses the binding.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AResultTypeOutsideTheEnum_IsRefusedByModelBinding_400_AndAddsNothing(bool methodPath)
+    {
+        var archive = await CreateRawArchiveAsync();
+        var facade = methodPath ? RealFacade() : SwitchedOffFacade();
+        await using var host = await StartAsync(facade);
+        var path = $"/{fixture.GetSystemContext().TenantId}/v1/streamdata/archives/{archive}/computed-columns" +
+                   "?name=odd&formula=Voltage&resultType=999";
+
+        var refused = await host.PostAsync(path, roles: CommonConstants.StreamDataAdminRole);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        body.Should().Contain("\"errors\"").And.Contain("resultType")
+            .And.NotContain(CkMethodErrorCodes.MethodValidationFailed);
+        (await SnapshotAsync(archive))!.Columns.Select(c => c.Path).Should().Equal("Voltage");
+        if (!methodPath)
+        {
+            // No call on the facade at all, not even CanServe: model binding refused before the action ran.
+            A.CallTo(facade).MustNotHaveHappened();
+        }
+    }
+
     /// <summary>The host's real facade (switch on, the tenant's model declares the methods).</summary>
     private IArchiveMethodFacade RealFacade() =>
         fixture.GetService<IServiceScopeFactory>().CreateScope().ServiceProvider.GetRequiredService<IArchiveMethodFacade>();
