@@ -3,8 +3,8 @@
 ## Unreleased
 
 - AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
-  tenant from its registry row; before, it was empty for every tenant, also for nested ones. The child listing
-  `GET tenants` carries it too. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
+  tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
+  tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
 
 - AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
   engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
