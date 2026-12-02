@@ -6,6 +6,28 @@
   tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
   tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.
 
+- AB#10244 Fix: a tenant create with a blueprint (`POST tenants?blueprintId=`, octo-cli `Create -b`) applies the blueprint
+  only after the tenant is committed and the platform's base blueprints are installed in it (`TenantCreateBlueprint`
+  options: `BaseBlueprintNames`, empty means `System.Identity.Bootstrap`; `BaseBlueprintWait`, default 30 s), the order the
+  MCP starter path follows. Before, the blueprint ran inside the create transaction, before identity knew the tenant, so
+  the role assignments of System.Ai.Starter were dropped and its builder client had no roles. An unknown blueprint is
+  refused before anything is created; when the base blueprints do not arrive in time (503) or the wait or apply fails (400, with
+  the engine's messages) the tenant this request created is deleted again, never one that existed before. A create
+  without a blueprint does not wait. Tests `TenantsControllerTests` (`Post_WithBlueprint_*`, `Post_WithoutBlueprint_*`)
+  and `CreateTimeBlueprintOrderTests` (controller, engine and MongoDB: both roles after the create, 503 and no tenant
+  left, the separate create-then-install path), `CreateTimeBlueprintApplierTests`.
+
+- AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
+  with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
+  target document: it asks the engine for its count-only form (`take: 0`) like a selection of `totalCount` alone, and
+  answers `pageInfo` (`hasNextPage`, `hasPreviousPage`, `startCursor`, `endCursor`) from the total and the paging
+  arguments - the cursors are offsets, so the values are the ones the item selection reports for the same `first`,
+  `after`, `last` and `before` (except `after` without `first`, which the item selection refuses with `PagingNeeded`).
+  Tests `NestedAssociationTakeReachesRepositoryTests` (the take that reaches the
+  repository for pageInfo selections, and pageInfo of the count-only answer equal to the item selection's on the three
+  nested forms), `CountOnlyPageInfoTests` (every combination of total and paging arguments against the item path),
+  `NestedAssociationTakeTests`.
+
 - AB#9436 New: the large binary download (`LargeBinariesController`) judges the owner of the binary's entity with the
   engine's shared predicate `RtDataOwnership.IsOwnedBy`, so a StringArray owner attribute (an owner set) lets every listed
   owner download and nobody else with an owner-scoped grant (before, the value was compared as a single string and every

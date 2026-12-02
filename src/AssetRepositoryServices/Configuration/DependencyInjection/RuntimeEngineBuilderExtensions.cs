@@ -518,6 +518,11 @@ public static class RuntimeEngineBuilderExtensions
         // AB#7192: the scratch marker of tenants created with the opt-in scratch flag (system tenant configuration).
         builder.Services.AddSingleton<IScratchTenantMarkerStore, ScratchTenantMarkerStore>();
 
+        // a tenant create with a blueprint applies it after the platform's base blueprints (identity roles).
+        builder.Services.AddOptions<CreateTimeBlueprintOptions>()
+            .BindConfiguration(CreateTimeBlueprintOptions.SectionName);
+        builder.Services.AddTransient<ICreateTimeBlueprintApplier, CreateTimeBlueprintApplier>();
+
         // AB#5432: CK model health as a platform function instead of a blueprint pipeline.
         //
         // The status service is the piece the REST endpoint and the sweep share — transient because

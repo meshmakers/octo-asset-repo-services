@@ -1,5 +1,9 @@
 using FakeItEasy;
 using FluentAssertions;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.Blueprints;
+using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
+using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
@@ -36,6 +40,7 @@ public class TenantsControllerTests
     private readonly IDisplayRuleRecomputeService _displayRuleRecomputeService;
     private readonly IScratchTenantMarkerStore _scratchTenantMarkerStore;
     private readonly OctoSystemConfiguration _systemConfiguration = new();
+    private readonly ICreateTimeBlueprintApplier _createTimeBlueprintApplier = A.Fake<ICreateTimeBlueprintApplier>();
     private readonly TenantsController _controller;
 
     public TenantsControllerTests()
@@ -72,7 +77,8 @@ public class TenantsControllerTests
             _capabilityStateReader,
             _displayRuleRecomputeService,
             _scratchTenantMarkerStore,
-            Options.Create(_systemConfiguration));
+            Options.Create(_systemConfiguration),
+            _createTimeBlueprintApplier);
 
         var httpContext = new DefaultHttpContext();
         httpContext.Request.RouteValues["tenantId"] = OwnTenantId;
@@ -1312,5 +1318,221 @@ public class TenantsControllerTests
         result.Should().BeOfType<NoContentResult>();
         A.CallTo(() => _scratchTenantMarkerStore.DeleteAsync("child-a")).MustHaveHappened();
         A.CallTo(() => _scratchTenantMarkerStore.SetAsync(A<string>._, A<ScratchTenantMarker>._)).MustNotHaveHappened();
+    }
+
+    // ---- create with a blueprint ------------------------------------------------------
+
+    private static readonly BlueprintId StarterBlueprint = new("Starter-1.0.0");
+
+    private void GivenBlueprintStep(IReadOnlyList<string>? missingBaseBlueprints = null,
+        BlueprintApplicationResult? applyResult = null)
+    {
+        A.CallTo(() => _createTimeBlueprintApplier.ExistsAsync(A<BlueprintId>._)).Returns(true);
+        A.CallTo(() => _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(A<string>._, A<CancellationToken>._))
+            .Returns(missingBaseBlueprints ?? Array.Empty<string>());
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .Returns(applyResult ?? BlueprintApplicationResult.Success("child-a", StarterBlueprint, [], [], 3,
+                new OperationResult()));
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, true, false))
+            .Returns(new TenantDeletionHandle("child-a-db", Guid.NewGuid()));
+    }
+
+    private void AssertTheCreatedTenantWasNotDeleted()
+    {
+        A.CallTo(() => _tenantLifecycleStore.MarkDeletingAsync(A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, A<bool>._,
+            A<bool>._)).MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, A<string>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Post_WithoutBlueprint_NeitherWaitsNorApplies()
+    {
+        // The MCP starter path creates without a blueprint and installs it in a later call: the create stays as it was.
+        var result = await _controller.Post("child-a", "child-a-db");
+
+        result.Should().BeOfType<NoContentResult>();
+        A.CallTo(() => _tenantContext.CreateChildTenantAsync(A<IOctoAdminSession>._, "child-a-db", "child-a"))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(_createTimeBlueprintApplier).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_CommitsTheTenant_WaitsForTheBaseBlueprints_ThenApplies()
+    {
+        GivenBlueprintStep();
+        var session = A.Fake<IOctoAdminSession>();
+        A.CallTo(() => _tenantContext.GetAdminSessionAsync()).Returns(session);
+
+        var result = await _controller.Post("Child-A", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<NoContentResult>();
+        // The blueprint never runs inside the create transaction any more.
+        A.CallTo(() => _tenantContext.CreateChildTenantAsync(A<IOctoAdminSession>._, A<string>._, A<string>._,
+            A<BlueprintId?>._)).MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.CreateChildTenantAsync(session, "child-a-db", "Child-A"))
+            .MustHaveHappenedOnceExactly()
+            .Then(A.CallTo(() => session.CommitTransactionAsync()).MustHaveHappened())
+            .Then(A.CallTo(() => _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync("child-a",
+                A<CancellationToken>._)).MustHaveHappenedOnceExactly())
+            .Then(A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync("child-a", StarterBlueprint,
+                A<CancellationToken>._)).MustHaveHappenedOnceExactly());
+        AssertTheCreatedTenantWasNotDeleted();
+    }
+
+    [Fact]
+    public async Task Post_WithAnUnknownBlueprint_Is400_AndCreatesNothing()
+    {
+        GivenBlueprintStep();
+        A.CallTo(() => _createTimeBlueprintApplier.ExistsAsync(A<BlueprintId>._)).Returns(false);
+
+        var result = await _controller.Post("child-a", "child-a-db", "Nope-1.0.0");
+
+        result.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<OperationFailedErrorDto>()
+            .Subject.Message.Should().Contain("Blueprint application failed").And.Contain("Nope-1.0.0")
+            .And.Contain("no tenant was created");
+        A.CallTo(() => _tenantContext.CreateChildTenantAsync(A<IOctoAdminSession>._, A<string>._, A<string>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheBaseBlueprintsDoNotArrive_Is503_AndDeletesTheTenantItCreated()
+    {
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        var unavailable = result.Should().BeOfType<ObjectResult>().Subject;
+        unavailable.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var body = unavailable.Value.Should().BeAssignableTo<ApiErrorDto>().Subject;
+        body.StatusCode.Should().Be(503, "the body agrees with the HTTP status");
+        body.Message.Should().Contain("System.Identity.Bootstrap").And.Contain("was removed again")
+            .And.Contain("Retry");
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _tenantLifecycleStore.MarkDeletingAsync("child-a", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly()
+            .Then(A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, "child-a", true,
+                false)).MustHaveHappenedOnceExactly())
+            .Then(A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, "child-a"))
+                .MustHaveHappenedOnceExactly());
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheApplyFails_Is400WithTheEngineMessage_AndDeletesTheTenantItCreated()
+    {
+        var failed = new OperationResult();
+        failed.AddMessage(new OperationMessage(MessageLevel.Error, null, 175,
+            "Blueprint apply refused: the identity association 'System.Identity/AssignedRole' ..."));
+        GivenBlueprintStep(applyResult: BlueprintApplicationResult.Failed(failed));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<OperationFailedErrorDto>()
+            .Subject.Message.Should().StartWith("Blueprint application failed: Blueprint apply refused")
+            .And.Contain("was removed again");
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, "child-a", true, false))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, "child-a"))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheApplyThrows_Is400_AndDeletesTheTenantItCreated()
+    {
+        GivenBlueprintStep();
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .Throws(new InvalidOperationException("catalog gone"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<OperationFailedErrorDto>()
+            .Subject.Message.Should().Contain("catalog gone").And.Contain("was removed again");
+        A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, "child-a"))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_ForATakenTenantId_IsTheConflict_AndNeverDeletesTheExistingTenant()
+    {
+        // Only a tenant this request created is rolled back: a create of a taken id fails before the blueprint step.
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+        A.CallTo(() => _tenantContext.CreateChildTenantAsync(A<IOctoAdminSession>._, A<string>._, A<string>._))
+            .Throws(TenantException.TenantIdNotAvailable("child-a"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<ConflictObjectResult>();
+        A.CallTo(() => _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        AssertTheCreatedTenantWasNotDeleted();
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheRollBackFails_SaysTheTenantIsLeftAndHasToBeDeleted()
+    {
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, true, false))
+            .Throws(new InvalidOperationException("mongo down"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        var unavailable = result.Should().BeOfType<ObjectResult>().Subject;
+        unavailable.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        unavailable.Value.Should().BeAssignableTo<ApiErrorDto>().Subject.Message.Should()
+            .Contain("could not be removed again").And.Contain("mongo down").And.Contain("delete it");
+    }
+
+    [Fact]
+    public async Task Post_WithBlueprint_WhenTheWaitThrows_Is400_AndDeletesTheTenantItCreated()
+    {
+        GivenBlueprintStep();
+        A.CallTo(() => _createTimeBlueprintApplier.WaitForBaseBlueprintsAsync(A<string>._, A<CancellationToken>._))
+            .Throws(new InvalidOperationException("installations unreadable"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName);
+
+        result.Should().BeOfType<BadRequestObjectResult>().Subject.Value.Should().BeOfType<OperationFailedErrorDto>()
+            .Subject.Message.Should().Contain("installations unreadable").And.Contain("was removed again");
+        A.CallTo(() => _createTimeBlueprintApplier.ApplyAsync(A<string>._, A<BlueprintId>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.DropTenantDatabaseAsync(A<TenantDeletionHandle>._, "child-a"))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Post_ScratchWithBlueprint_WhenTheRollBackFails_KeepsTheMarkerOfTheTenantThatIsLeft()
+    {
+        SignInAsServiceToken();
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, true, false))
+            .Throws(new InvalidOperationException("mongo down"));
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName, scratch: true);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        // The tenant is still registered, so it keeps its creator and scratch handling.
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteIfMatchesAsync(A<string>._, A<ScratchTenantMarker>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteAsync(A<string>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Post_ScratchWithBlueprint_WhenTheTenantIsRolledBack_RemovesItsMarker()
+    {
+        SignInAsServiceToken();
+        GivenBlueprintStep(missingBaseBlueprints: ["System.Identity.Bootstrap"]);
+
+        var result = await _controller.Post("child-a", "child-a-db", StarterBlueprint.FullName, scratch: true);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        A.CallTo(() => _scratchTenantMarkerStore.DeleteIfMatchesAsync("child-a", A<ScratchTenantMarker>._))
+            .MustHaveHappened();
     }
 }
