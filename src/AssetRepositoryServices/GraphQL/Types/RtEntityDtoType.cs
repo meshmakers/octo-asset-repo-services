@@ -429,7 +429,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             // This ensures different filter combinations use separate batch loaders
             // totalCount alone asks for the count-only form (take 0), which loads no target.
             var take = ctx.GetAssociationTake();
-            var cacheKey = $"Assoc_{originCkId}_{queryTargetCkId}_{roleId}_{graphDirection}_{offset}_{take}_{queryOptions.GetHashCode()}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
+            var cacheKey = $"Assoc_{originCkId}_{queryTargetCkId}_{roleId}_{graphDirection}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
 
             // Use DataLoader to batch association queries for multiple entities
             var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
@@ -529,7 +529,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                 // Create a unique cache key for indirect associations
                 // AB#10286: totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no target.
                 var take = arg.GetAssociationTake();
-                var cacheKey = $"GenericAssocIndirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{queryOptions.GetHashCode()}";
+                var cacheKey = $"GenericAssocIndirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}";
 
                 var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                     cacheKey,
@@ -562,7 +562,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                 // Create a unique cache key for direct associations
                 // totalCount alone asks for the count-only form (take 0), which loads no target.
                 var take = arg.GetAssociationTake();
-                var cacheKey = $"GenericAssocDirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{queryOptions.GetHashCode()}";
+                var cacheKey = $"GenericAssocDirect_{originCkId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}";
 
                 var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                     cacheKey,

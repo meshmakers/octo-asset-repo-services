@@ -132,7 +132,7 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
             var take = ctx.GetAssociationTake();
             // Cache key covers all query parameters, see AB#4532
             var cacheKey =
-                $"GenericAssocTargetsIndirect_{ctx.Source.RtEntityDto.CkTypeId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{queryOptions.GetHashCode()}";
+                $"GenericAssocTargetsIndirect_{ctx.Source.RtEntityDto.CkTypeId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}";
 
             var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                 cacheKey, async rtEntityIds =>
@@ -157,7 +157,7 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
             var take = ctx.GetAssociationTake();
             // Cache key covers all query parameters, see AB#4532
             var cacheKey =
-                $"GenericAssocTargetsDirect_{ctx.Source.RtEntityDto.CkTypeId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{queryOptions.GetHashCode()}";
+                $"GenericAssocTargetsDirect_{ctx.Source.RtEntityDto.CkTypeId}_{targetCkId}_{roleId}_{direction}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}";
 
             var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                 cacheKey, async rtEntityIds =>

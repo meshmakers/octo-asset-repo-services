@@ -88,7 +88,7 @@ internal class RtEntityAssociationType : ObjectGraphType
         var take = ctx.GetAssociationTake();
         // Cache key covers all query parameters, see AB#4532
         var cacheKey =
-            $"AssocTyped_{_originCkId}_{targetCkId}_{_roleId}_{_graphDirection}_{offset}_{take}_{queryOptions.GetHashCode()}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
+            $"AssocTyped_{_originCkId}_{targetCkId}_{_roleId}_{_graphDirection}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
 
         var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
             cacheKey, async rtIds =>

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- AB#10285 Fix: a nested connection page with `sortOrder`, `fieldFilter`, a text or attribute search, `ckTypeIds` or
+  aggregations costs the same number of MongoDB commands for a batch of parents as without them, instead of about two
+  per parent. The DataLoader key of the nested navigations used `RtEntityQueryOptions.GetHashCode()`, which hashes the
+  sort and filter lists by reference, so every parent got a batch loader of its own; the key is now a deterministic text
+  of the options' content (`QueryOptionsBatchKey`), which also rules out two different option sets sharing a loader on a
+  hash collision. A value the key cannot write completely (a foreign type) makes the key unique for that call: no
+  batching, never a shared loader. Pages are unchanged. Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
+  (commands for 2 vs 8 origins, each page of the batch equals the page of that origin alone).
 - AB#10286 Fix: an indirect navigation (`associations(…, includeIndirect: true)` of a typed entity,
   `associations { targets(…, includeIndirect: true) }` of a generic entity) and a top-level `runtime.<CkType>` /
   `runtime.runtimeEntities` connection that select `totalCount` and/or `pageInfo` without items no longer load every
