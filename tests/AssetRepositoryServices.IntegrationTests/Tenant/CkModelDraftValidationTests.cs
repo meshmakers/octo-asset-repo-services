@@ -380,6 +380,60 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
         });
     }
 
+    /// <summary>
+    ///     Pins the file discovery the 177 rule copies to the real compiler. For every placement 177 calls unread,
+    ///     the compiler leaves the type out, and the draft check reports 177 on that file. When the compiler's
+    ///     discovery changes, this test fails instead of 177 refusing a draft that compiles.
+    /// </summary>
+    [Theory(Timeout = TestTimeoutMs)]
+    [InlineData("types/pump.yml")]
+    [InlineData("types/sub/pump.yaml")]
+    [InlineData("Types/pump.yaml")]
+    [InlineData("pump.yaml")]
+    [InlineData("type/pump.yaml")]
+    public async Task EveryPlacementThatGets177_IsReallySkippedByTheCompiler(string path)
+    {
+        var sourceRoot = Path.Combine(Path.GetTempPath(), $"ckv-discovery-{Guid.NewGuid():N}");
+        try
+        {
+            foreach (var (file, content) in new[]
+                     {
+                         ("ckModel.yaml", CkModelYaml), ("attributes/attributes.yaml", AttributesYaml),
+                         (path, PumpYaml("FlowRate"))
+                     })
+            {
+                var target = Path.Combine(sourceRoot, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await File.WriteAllTextAsync(target, content, TestContext.Current.CancellationToken);
+            }
+
+            var compiled = await fixture.GetService<ICompilerService>()
+                .CompileInMemoryAsync(sourceRoot, new OperationResult());
+
+            var reportedUnread = CkModelDraftValidator.UnreadReason(path) != null;
+            reportedUnread.Should().BeTrue();
+            if (path == "Types/pump.yaml" && !IsCaseSensitive(sourceRoot))
+            {
+                // On a case-insensitive file system (macOS, Windows) 'Types/' is the folder 'types/'. The service runs
+                // on Linux, where the compiler does not see it; the CI agents (Linux) check that half.
+                return;
+            }
+
+            (compiled.Types ?? []).Should().NotContain(t => t.TypeId.Name == "Pump",
+                $"177 reports '{path}' as not read, so the compiler must not read it either");
+        }
+        finally
+        {
+            if (Directory.Exists(sourceRoot))
+            {
+                Directory.Delete(sourceRoot, recursive: true);
+            }
+        }
+    }
+
+    private static bool IsCaseSensitive(string folder) =>
+        !Directory.Exists(Path.Combine(Path.GetDirectoryName(folder)!, Path.GetFileName(folder).ToUpperInvariant()));
+
     [Fact(Timeout = TestTimeoutMs)]
     public async Task AnUnknownTopLevelKey_IsASchemaError_NotAnEmptyModel()
     {
