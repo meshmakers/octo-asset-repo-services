@@ -129,6 +129,7 @@ client needs it granted (`AddUserToRole`, or membership in a group that carries 
 | `POST system/v1/blueprints/catalogs/refresh`, `blueprints/catalogs/{name}/refresh` | `DataModelManagementPolicy` |
 | Catalog browsing (GET), blueprint history/current/updates/installations, `updates/preview` | read-only policies |
 | ResolveDependencies, CheckUpgrade, LibraryStatus, ValidateCk | `TenantAssetApiReadOnlyPolicy` |
+| `POST {tenant}/v1/Models/ImportRt` (octo-cli `ImportRt`) | `ImportRtPolicy`: scope `octo_api` **and** one of the roles `DataModelManagement`, `TenantManagement`; refusal `403` with code `ImportRtRoleRequired`. The role part follows `DataPermissions:DefaultWriters:Mode` (engine `docs/data-permissions.md`): `Enforce` refuses, `AuditOnly` (the default) logs a warning and lets the call pass, `Off` passes; a mode value outside the enum refuses (fail closed). The scope part refuses in every mode. Every entity of the file is judged by the engine's default writer rule as well (message 178). |
 
 In-process paths do not pass the HTTP policy and are not affected: the services' own CK models and service-managed blueprints
 (`DefaultConfigurationCreatorService*`, `ApplyServiceManagedBlueprintsAsync`, EnableAi, platform-services tenant mode), the

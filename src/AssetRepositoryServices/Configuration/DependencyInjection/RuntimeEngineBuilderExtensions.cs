@@ -158,6 +158,7 @@ public static class RuntimeEngineBuilderExtensions
         // AB#7319: handler and 403 reason writer of the central tenant role policies (TenantAdministrationPolicy,
         // DataModelManagementPolicy since AB#8529, StreamDataAdministrationPolicy since AB#8709).
         builder.Services.AddOctoTenantRoleAuthorization();
+        AnyTenantRoleAuthorizationHandler.Register(builder.Services);
 
         // AB#6385: REST answers a blueprint-lock refusal with 403 problem details (code BLUEPRINT_LOCKED).
         builder.Services.AddMvcCore(options =>
