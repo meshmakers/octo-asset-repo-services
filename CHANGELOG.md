@@ -15,6 +15,21 @@
   the call pass, `Enforce` refuses, `Off` disables. The file system baseline resolver passes the mode through. Blueprint
   installs and seeds run as system writes and are not affected. Tests `ImportRtAuthorizationTests`,
   `DefaultWriteRuleWiringTests`.
+- AB#10464 Fix: generic GraphQL writes of the System.Communication types that decide what a deploy installs or where
+  it goes (`DeployableWorkload` and every derived type - Adapter, Application with its `SecretDefaults`, AdapterPool -,
+  `DeploymentSite`, `HelmRepositoryConfiguration`, `ServiceAccountConfiguration`) need `CommunicationManagement` or
+  `TenantManagement`: create, update, delete and association edges at either end, on the generic, typed and query-row
+  mutations; an update, delete or edge end is also judged on the type the addressed entity is stored as (types share
+  a collection, so naming an unguarded sibling type does not bypass it; a failed read refuses). A role-less `octo_api` client could rewrite a workload's chart, repository, values, cluster-secret flag or
+  secret defaults, or an adapter's service-account issuer, around the role gate of the CK methods. Staged by
+  `CommunicationWriteAuthorization:Mode` (same key as the communication controller): `LogOnly` (default) logs the
+  caller, `Enforce` refuses with `CommunicationManagementRequired`; an invalid value means Enforce. Metric
+  `octo.communication_write.decisions` (`outcome`, `operation`, `principal_kind`). Before Enforce, the CD client of
+  `ensure-ec-captcha-default.sh` needs `CommunicationManagement` (AB#10048). Docs `docs/communication-write-guard.md`;
+  tests `CommunicationWriteGuardGraphQlTests` against System.Communication 4.26.0 (testData snapshots, also System.Bot
+  3.9.0), including the rows of a persisted query; `CommunicationWriteGuardWithDefaultWriteRuleTests` runs it together
+  with the engine's default writer rule, both in Enforce. `ImportRt` stays with the engine's default writer rule
+  (AB#10093); follow-up AB#10487.
 - AB#9775 Fix: the nested query guard keeps its per-navigation decisions per execution, held weakly by the execution
   object and released with it, so a user context that lives for a whole websocket connection no longer grows them; and
   executions are told apart by object identity instead of identity hashes, so a hash collision can no longer reuse

@@ -118,7 +118,7 @@ internal sealed class RtEntityMutationGeneric : RtMutationBase
 
             OperationResult operationResult = new();
             // AB#6171: a data-permission denial on files and folders answers FORBIDDEN (no rtIds named).
-            await ApplyChangesAsync(ckCacheService, tenantRepository, sessionAccessor.Session, entityUpdateInfos,
+            await ApplyChangesAsync(arg, ckCacheService, tenantRepository, sessionAccessor.Session, entityUpdateInfos,
                 associationUpdateInfoList, operationResult, FileSystemMutationGuard.Applies(firstCkTypeId, associationUpdateInfoList));
 
             return await GetResultSet(sessionAccessor.Session, tenantRepository, entityUpdateInfos);
@@ -191,7 +191,7 @@ internal sealed class RtEntityMutationGeneric : RtMutationBase
 
             OperationResult operationResult = new();
             // AB#6171: a data-permission denial on files and folders answers FORBIDDEN (no rtIds named).
-            await ApplyChangesAsync(ckCacheService, tenantRepository, sessionAccessor.Session, entityUpdateInfos,
+            await ApplyChangesAsync(arg, ckCacheService, tenantRepository, sessionAccessor.Session, entityUpdateInfos,
                 associationUpdateInfoList, operationResult, FileSystemMutationGuard.Applies(firstCkTypeId, associationUpdateInfoList));
 
             return await GetResultSet(sessionAccessor.Session, tenantRepository, entityUpdateInfos);
@@ -216,6 +216,12 @@ internal sealed class RtEntityMutationGeneric : RtMutationBase
             var requested = inputObjects
                 .Select(dto => new RtEntityId(dto.CkTypeId, dto.RtId))
                 .ToList();
+
+            // deleting a deploy-deciding communication entity needs CommunicationManagement or TenantManagement.
+            await EnsureCommunicationWritesAllowedAsync(arg, arg.GetCkCacheService(), tenantRepository,
+                sessionAccessor.Session,
+                requested.Select(id => new CommunicationWriteTarget(id.CkTypeId, CommunicationWriteOperation.Delete,
+                    ExactType: false, id.RtId)));
 
             // AB#6171: deleting a file system root or folder deletes everything below it, and file system
             // entries are always erased so their GridFS bytes go with them. The cascade runs in the caller's

@@ -64,7 +64,8 @@ expiry, latency), `docs/gateway-owned-method-handlers.md` (how to register an in
 `docs/gridfs-orphan-sweep.md` (endpoint and runbook of the orphan sweep), `docs/stream-data-read-enforce-plan.md`
 (operator plan for switching the stream-data read gate to `Enforce` per environment),
 `docs/mutation-scope-enforce-plan.md` (operator plan for switching the GraphQL mutation scope gate to enforced per
-environment) and `docs/graphql-transient-transaction-retry.md` (whole-request retry of GraphQL mutations on
+environment), `docs/communication-write-guard.md` (which roles may write the deploy-deciding System.Communication
+types through generic GraphQL, mode, metric, legitimate writers) and `docs/graphql-transient-transaction-retry.md` (whole-request retry of GraphQL mutations on
 `TransientTransactionError`: scope, bound, side effects and limits).
 
 ## Build & test
