@@ -78,6 +78,10 @@ only. Labels: `outcome` (`would_deny`, `denied`), `operation` (`create`, `update
 | **This guard** | the narrow rule for the deploy-deciding types: only `CommunicationManagement` or `TenantManagement` | `CommunicationWriteAuthorization:Mode` |
 
 All of them must pass. While the scope gate is log-first, the guard still judges every authenticated caller by its roles.
+The default writer set is wider than this guard's (`Development`, `DataModelManagement`), so with both in Enforce such a
+caller still gets `CommunicationManagementRequired` on a guarded type and writes ungoverned types; a role-less caller
+gets this guard's code on a guarded type and the engine's message 178 elsewhere
+(`CommunicationWriteGuardWithDefaultWriteRuleTests`).
 Arm a cluster in this order: the scope gate, then this guard and the communication controller's write policy together,
 after the LogOnly inventory shows no legitimate caller without a writer role.
 
