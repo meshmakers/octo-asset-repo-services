@@ -401,9 +401,12 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
         (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
 
         // Control: nothing refuses this caller in general - the same update of an entity stored as the sibling passes.
+        // It also shows that a write moves the change timestamp the assertions above rely on.
+        var mqttChanged = await ReadChangedAsync(MqttType, _mqttRtId);
         AssertAllowed(await UpdateAsync(RoleLessClient(), MqttType, _mqttRtId, ("name", "renamed-by-the-caller"),
             ("host", "broker-of-the-caller.example.invalid")));
         (await ReadAsync(MqttType, _mqttRtId, "host")).Should().Be("broker-of-the-caller.example.invalid");
+        (await ReadChangedAsync(MqttType, _mqttRtId)).Should().NotBe(mqttChanged);
     }
 
     /// <summary>The change timestamp of a stored record, read as the tenant manager.</summary>
@@ -413,8 +416,9 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             query { runtime { runtimeEntities(ckId: "{{ckTypeId}}", rtIds: ["{{rtId}}"]) { items { rtChangedDateTime } } } }
             """, user: TenantManager());
         result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        // Full precision (round-trip format): a culture-formatted date would drop the sub-second part.
         return JObject.Parse(_fixture.SerializeGraphQl(result))
-            .SelectToken("data.runtime.runtimeEntities.items[0].rtChangedDateTime")?.ToString();
+            .SelectToken("data.runtime.runtimeEntities.items[0].rtChangedDateTime")?.Value<DateTime>().ToString("O");
     }
 
     /// <summary>The data and the errors (code and message) of a result, the rtId replaced.</summary>
