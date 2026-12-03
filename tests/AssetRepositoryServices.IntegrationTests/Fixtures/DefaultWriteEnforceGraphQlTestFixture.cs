@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
 
 /// <summary>
-///     AB#10093: the real GraphQL schema, engine and MongoDB with the engine's default writer rule in <c>Enforce</c> and no
+///     The real GraphQL schema, engine and MongoDB with the engine's default writer rule in <c>Enforce</c> and no
 ///     data policy at all, so every type of the test model is ungoverned and only the default writer set may write it. The
 ///     mode reaches the engine through the <see cref="IDataPermissionResolver" /> seam (the host reads it from
 ///     <c>DataPermissions:DefaultWriters:Mode</c>), the pattern of <see cref="HiddenRecordGraphQlTestFixture" />.

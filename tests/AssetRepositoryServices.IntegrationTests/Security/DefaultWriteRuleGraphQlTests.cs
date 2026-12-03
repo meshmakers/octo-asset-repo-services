@@ -18,7 +18,7 @@ public class DefaultWriteEnforceCollection : ICollectionFixture<DefaultWriteEnfo
 }
 
 /// <summary>
-///     AB#10093 end to end in the asset repository: the caller's own security context reaches the engine on every GraphQL
+///     The default writer rule end to end in the asset repository: the caller's own security context reaches the engine on every GraphQL
 ///     write path, and the engine's default writer rule (Enforce, no data policy) refuses a principal without a writer role
 ///     with message 178 and persists nothing. Abuse cases of the bug: 2 (edit an existing entity), 3/4 (create one), 5 (a
 ///     client with an unrelated role), 6 (delete one), plus an association change and the typed mutation. A client with a
@@ -51,13 +51,13 @@ public class DefaultWriteRuleGraphQlTests
         }
         """;
 
-    private static readonly ClaimsPrincipal RoleLess = DefaultWriteEnforceGraphQlTestFixture.Client("ab10093-roleless");
+    private static readonly ClaimsPrincipal RoleLess = DefaultWriteEnforceGraphQlTestFixture.Client("roleless-client");
 
     private static readonly ClaimsPrincipal UnrelatedRoles =
-        DefaultWriteEnforceGraphQlTestFixture.Client("ab10093-unrelated", "FilesRead", "DashboardManagement");
+        DefaultWriteEnforceGraphQlTestFixture.Client("unrelated-client", "FilesRead", "DashboardManagement");
 
     private static readonly ClaimsPrincipal Writer =
-        DefaultWriteEnforceGraphQlTestFixture.Client("ab10093-writer", "CommunicationManagement");
+        DefaultWriteEnforceGraphQlTestFixture.Client("writer-client", "CommunicationManagement");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -144,6 +144,21 @@ public class DefaultWriteRuleGraphQlTests
         (await ExistsAsync(FacilityCkTypeId, name)).Should().BeFalse("a refused write persists nothing");
     }
 
+    [Theory]
+    [MemberData(nameof(RefusedCallers))]
+    public async Task UpdateThatOnlyAddsAnAssociation_WithoutWriterRole_IsRefusedWith178_AndNoEdgeIsWritten(
+        string caller)
+    {
+        var customer = await CreateCustomerAsWriterAsync($"DefaultWrite_edge_{caller}");
+        var facility = await CreateFacilityAsWriterAsync($"DefaultWrite_edge_facility_{caller}");
+
+        var result = await _fixture.ExecuteGraphQlAsync(UpdateMutation, AddOwnerVariables(facility, customer),
+            CallerOf(caller));
+
+        AssertRefused(result);
+        (await OwnedFacilitiesAsync(customer)).Should().BeEmpty("a refused association change writes no edge");
+    }
+
     // ---- The writer set keeps writing ----
 
     [Fact]
@@ -165,6 +180,84 @@ public class DefaultWriteRuleGraphQlTests
         var typed = await _fixture.ExecuteGraphQlAsync(TypedCreate(typedName), user: Writer);
         typed.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(typed));
         (await ExistsAsync(CustomerCkTypeId, typedName)).Should().BeTrue();
+
+        var lonelyFacility = await CreateFacilityAsWriterAsync("DefaultWrite_writer_edge");
+        var edge = await _fixture.ExecuteGraphQlAsync(UpdateMutation, AddOwnerVariables(lonelyFacility, rtId), Writer);
+        edge.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(edge));
+        (await OwnedFacilitiesAsync(rtId)).Should().Contain(lonelyFacility);
+
+        var delete = await _fixture.ExecuteGraphQlAsync(DeleteMutation, DeleteVariables(rtId), Writer);
+        delete.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(delete));
+        (await RtStateAsync(rtId)).Should().Be(1, "the default delete strategy archives");
+    }
+
+    private async Task<string> CreateFacilityAsWriterAsync(string prefix)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync(CreateMutation, JsonSerializer.Serialize(new
+        {
+            entities = new[]
+            {
+                new
+                {
+                    ckTypeId = FacilityCkTypeId,
+                    rtWellKnownName = $"{prefix}_{Guid.NewGuid():N}",
+                    attributes = new[]
+                    {
+                        new { attributeName = "name", value = "Facility" },
+                        new { attributeName = "description", value = "default writer rule" }
+                    }
+                }
+            }
+        }), Writer);
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().BeNullOrEmpty(json);
+        return JObject.Parse(json).SelectToken("data.runtime.runtimeEntities.create[0].rtId")!.Value<string>()!;
+    }
+
+    private static string AddOwnerVariables(string facilityRtId, string customerRtId) => JsonSerializer.Serialize(new
+    {
+        entities = new[]
+        {
+            new
+            {
+                rtId = facilityRtId,
+                item = new
+                {
+                    ckTypeId = FacilityCkTypeId,
+                    associations = new[]
+                    {
+                        new
+                        {
+                            roleName = "OwnedBy",
+                            targets = new[]
+                            {
+                                new
+                                {
+                                    target = new { rtId = customerRtId, ckTypeId = CustomerCkTypeId },
+                                    modOption = "CREATE"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    private async Task<IReadOnlyList<string>> OwnedFacilitiesAsync(string customerRtId)
+    {
+        // Read back as the writer through the inverse role of OwnedBy.
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { assetRepositoryIntegrationTestCustomer(rtIds: ["{{customerRtId}}"]) { items {
+              owns(first: 10, ckTypeIds: ["{{FacilityCkTypeId}}"]) {
+                items { ... on AssetRepositoryIntegrationTestOperatingFacility { rtId } }
+              }
+            } } } }
+            """, user: Writer);
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().BeNullOrEmpty(json);
+        return JObject.Parse(json).SelectTokens("data.runtime.assetRepositoryIntegrationTestCustomer.items[*].owns.items[*].rtId")
+            .Select(t => t.Value<string>()!).ToList();
     }
 
     private void AssertRefused(ExecutionResult result)
@@ -227,7 +320,7 @@ public class DefaultWriteRuleGraphQlTests
                 attributes = new[]
                 {
                     new { attributeName = "name", value = "Facility" },
-                    new { attributeName = "description", value = "AB#10093" }
+                    new { attributeName = "description", value = "default writer rule" }
                 },
                 associations = new[]
                 {
