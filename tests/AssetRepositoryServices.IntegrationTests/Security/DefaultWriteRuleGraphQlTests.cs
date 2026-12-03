@@ -181,10 +181,14 @@ public class DefaultWriteRuleGraphQlTests
         typed.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(typed));
         (await ExistsAsync(CustomerCkTypeId, typedName)).Should().BeTrue();
 
+        // Ownership allows one facility per customer (inbound multiplicity One): the association-only update uses a
+        // customer of its own.
+        var edgeCustomer = await CreateCustomerAsWriterAsync("DefaultWrite_writer_edge_customer");
         var lonelyFacility = await CreateFacilityAsWriterAsync("DefaultWrite_writer_edge");
-        var edge = await _fixture.ExecuteGraphQlAsync(UpdateMutation, AddOwnerVariables(lonelyFacility, rtId), Writer);
+        var edge = await _fixture.ExecuteGraphQlAsync(UpdateMutation, AddOwnerVariables(lonelyFacility, edgeCustomer),
+            Writer);
         edge.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(edge));
-        (await OwnedFacilitiesAsync(rtId)).Should().Contain(lonelyFacility);
+        (await OwnedFacilitiesAsync(edgeCustomer)).Should().Contain(lonelyFacility);
 
         var delete = await _fixture.ExecuteGraphQlAsync(DeleteMutation, DeleteVariables(rtId), Writer);
         delete.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(delete));
