@@ -36,10 +36,15 @@ public class NestedAssociationTakeReachesRepositoryTests
         _fixture.OutputHelper = output;
     }
 
+    // The indirect navigations (includeIndirect: true) of a typed and of a generic entity take the same
+    // count-only form.
+    private static readonly string[] Forms =
+        ["TypedNavigation", "GenericOfTypedEntity", "GenericTargets", "IndirectOfTypedEntity", "IndirectGenericTargets"];
+
     public static TheoryData<string, string, string, int?> Cases()
     {
         var data = new TheoryData<string, string, string, int?>();
-        foreach (var form in new[] { "TypedNavigation", "GenericOfTypedEntity", "GenericTargets" })
+        foreach (var form in Forms)
         {
             data.Add(form, "", "totalCount", 0);
             data.Add(form, "first: 0", "totalCount", 0);
@@ -70,7 +75,7 @@ public class NestedAssociationTakeReachesRepositoryTests
     public static TheoryData<string, string> PageInfoCases()
     {
         var data = new TheoryData<string, string>();
-        foreach (var form in new[] { "TypedNavigation", "GenericOfTypedEntity", "GenericTargets" })
+        foreach (var form in Forms)
         {
             data.Add(form, "");
             data.Add(form, "first: 1");
@@ -143,6 +148,14 @@ public class NestedAssociationTakeReachesRepositoryTests
                 { runtime { runtimeEntities(ckId: "{{CarCkTypeId}}", first: 50) { items { rtId
                     associations { nested: targets(roleId: "System/ParentChild", direction: INBOUND, ckId: "{{ReadingCkTypeId}}"{{withComma}}) { {{selection}} } } } } } }
                 """,
+            "IndirectOfTypedEntity" => $$"""
+                { runtime { assetRepositoryIntegrationTestCar(first: 50) { items { rtId
+                    nested: associations(roleId: "System/ParentChild", direction: INBOUND, ckId: "{{ReadingCkTypeId}}", includeIndirect: true{{withComma}}) { {{selection}} } } } } }
+                """,
+            "IndirectGenericTargets" => $$"""
+                { runtime { runtimeEntities(ckId: "{{CarCkTypeId}}", first: 50) { items { rtId
+                    associations { nested: targets(roleId: "System/ParentChild", direction: INBOUND, ckId: "{{ReadingCkTypeId}}", includeIndirect: true{{withComma}}) { {{selection}} } } } } } }
+                """,
             _ => throw new ArgumentOutOfRangeException(nameof(form), form, null)
         };
 
@@ -188,7 +201,8 @@ public class NestedAssociationTakeReachesRepositoryTests
 
     /// <summary>
     ///     Forwards every call to the real repository and records the <c>take</c> argument of every
-    ///     <c>GetRtAssociationTargetsAsync</c> call (the direct association read of the nested resolvers).
+    ///     <c>GetRtAssociationTargetsAsync</c> and <c>GetIndirectRtAssociationTargetsAsync</c> call (the direct and the
+    ///     indirect association read of the nested resolvers).
     /// </summary>
     public class RecordingTenantRepository : DispatchProxy
     {
@@ -206,7 +220,8 @@ public class NestedAssociationTakeReachesRepositoryTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(ITenantRepository.GetRtAssociationTargetsAsync))
+            if (targetMethod!.Name is nameof(ITenantRepository.GetRtAssociationTargetsAsync)
+                or nameof(ITenantRepository.GetIndirectRtAssociationTargetsAsync))
             {
                 var parameters = targetMethod.GetParameters();
                 var takeIndex = Array.FindIndex(parameters, p => p.Name == "take");

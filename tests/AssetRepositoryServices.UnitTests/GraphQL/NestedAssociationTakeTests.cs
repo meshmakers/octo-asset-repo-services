@@ -9,8 +9,8 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     A nested association connection that selects <c>totalCount</c> and/or <c>pageInfo</c> alone asks the repository
-///     for its count-only form (take 0, no target document loaded) whatever <c>first</c> says; every
+///     A nested association connection that selects only <c>totalCount</c>, <c>pageInfo</c> and <c>__typename</c>
+///     asks the repository for its count-only form (take 0, no target document loaded) whatever <c>first</c> says; every
 ///     other selection keeps <c>first</c> as the page size.
 /// </summary>
 public class NestedAssociationTakeTests
@@ -48,9 +48,10 @@ public class NestedAssociationTakeTests
     [Theory]
     [InlineData(null)]
     [InlineData(5)]
-    public void OnlyTypeName_KeepsFirst(int? first)
+    public void OnlyTypeName_AsksForTheCountOnlyForm(int? first)
     {
-        Context(first, "__typename").GetAssociationTake().Should().Be(first);
+        // A selection of __typename alone needs no target either; with first null it would otherwise load them all.
+        Context(first, "__typename").GetAssociationTake().Should().Be(0);
     }
 
     [Theory]

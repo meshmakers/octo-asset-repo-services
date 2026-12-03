@@ -257,6 +257,69 @@ public sealed class RuntimeQueryGuardTests : IDisposable
         Measurements(CustomerCkTypeId).Should().BeEmpty("internal calls are not counted");
     }
 
+    // --- pageInfo without items is counted, an aggregation without items is not ---
+
+    [Theory]
+    [InlineData("assetRepositoryIntegrationTestCustomer", "pageInfo { hasNextPage }")]
+    [InlineData("assetRepositoryIntegrationTestCustomer", "totalCount pageInfo { hasNextPage endCursor }")]
+    [InlineData($"runtimeEntities(ckId: \"{CustomerCkTypeId}\")", "pageInfo { hasNextPage }")]
+    public async Task Enforce_PageInfoWithoutItemsAndWithoutFirstRuns(string connection, string selection)
+    {
+        // pageInfo follows from the server-side count (TopLevelCountOnlyPageInfoTests), so it is bounded.
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+
+        var result = await _fixture.ExecuteGraphQlAsync($$"""{ runtime { {{connection}} { {{selection}} } } }""",
+            user: Principal());
+
+        result.Errors.Should().BeNullOrEmpty();
+        _fixture.SerializeGraphQl(result).Should().Contain("\"hasNextPage\":false");
+        Measurements(CustomerCkTypeId).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(RuntimeQueryGuardMode.Warn, "assetRepositoryIntegrationTestCustomer", "aggregation { count }")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "assetRepositoryIntegrationTestCustomer", "aggregation { count }")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "assetRepositoryIntegrationTestCustomer", "totalCount fieldAggregations { __typename }")]
+    public async Task AggregationWithoutItemsAndWithoutFirst_FollowsTheMode(RuntimeQueryGuardMode mode,
+        string connection, string selection)
+    {
+        // The aggregation of an entity connection is computed from the loaded entities, so without 'first' it loads
+        // every entity of the type just as 'items' do. Only the typed connections carry 'aggregation';
+        // runtime.runtimeEntities (RtEntityGenericDtoConnection) has no such field.
+        _options.Mode = mode;
+
+        var result = await _fixture.ExecuteGraphQlAsync($$"""{ runtime { {{connection}} { {{selection}} } } }""",
+            user: Principal());
+        _output.WriteLine(_fixture.SerializeGraphQl(result));
+
+        if (mode == RuntimeQueryGuardMode.Enforce)
+        {
+            var error = result.Errors.Should().ContainSingle().Which;
+            error.Code.Should().Be("ASSET1007");
+            error.Message.Should().Contain("aggregation");
+        }
+        else
+        {
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        Measurements(CustomerCkTypeId).Should().ContainSingle().Which.Should()
+            .Contain(RuntimeQueryGuardMetrics.ModeLabel, mode == RuntimeQueryGuardMode.Enforce ? "enforce" : "warn");
+    }
+
+    [Fact]
+    public async Task Enforce_AggregationWithFirstWithinTheLimitRuns()
+    {
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+
+        var result = await _fixture.ExecuteGraphQlAsync(
+            "{ runtime { assetRepositoryIntegrationTestCustomer(first: 5) { aggregation { count } } } }",
+            user: Principal());
+
+        result.Errors.Should().BeNullOrEmpty();
+        Measurements(CustomerCkTypeId).Should().BeEmpty();
+    }
+
     private List<Dictionary<string, object?>> Measurements(string ckTypeId)
     {
         lock (_measurements)

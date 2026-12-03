@@ -84,11 +84,12 @@ internal static class ResolveConnectionContextExtensions
     }
 
     /// <summary>
-    ///     True when a connection field selects <c>totalCount</c> and/or <c>pageInfo</c> and nothing that needs the
-    ///     entities themselves: no <c>items</c>, <c>edges</c>, <c>nodes</c>, <c>aggregation</c> or
-    ///     <c>fieldAggregations</c>; <c>__typename</c> is allowed. Both are answered from the total alone: the cursors
-    ///     of this connection are offsets, so <c>pageInfo</c> (including <c>startCursor</c> and <c>endCursor</c>)
-    ///     follows from the total and the paging arguments
+    ///     True when a connection field selects nothing that needs the entities themselves - only <c>totalCount</c>,
+    ///     <c>pageInfo</c> and <c>__typename</c>, also <c>__typename</c> alone: no <c>items</c>, <c>edges</c>,
+    ///     <c>nodes</c>, <c>aggregation</c> or <c>fieldAggregations</c>. Such a selection loads no entity, so the
+    ///     query guard rightly treats it as bounded. <c>totalCount</c> and <c>pageInfo</c> are answered from the total
+    ///     alone: the cursors of this connection are offsets, so <c>pageInfo</c> (including <c>startCursor</c> and
+    ///     <c>endCursor</c>) follows from the total and the paging arguments
     ///     (<see cref="ConnectionUtils.ToCountOnlyOctoConnection{TSource, TParent}" />).
     /// </summary>
     internal static bool IsCountOrPageInfoOnlySelected(this IResolveFieldContext context)
@@ -99,20 +100,16 @@ internal static class ResolveConnectionContextExtensions
             return false;
         }
 
-        var countOrPageInfoSelected = false;
         foreach (var (field, _) in subFields.Values)
         {
-            if (field.Name.Value == TotalCountFieldName || field.Name.Value == PageInfoFieldName)
-            {
-                countOrPageInfoSelected = true;
-            }
-            else if (field.Name.Value != TypeNameFieldName)
+            if (field.Name.Value != TotalCountFieldName && field.Name.Value != PageInfoFieldName &&
+                field.Name.Value != TypeNameFieldName)
             {
                 return false;
             }
         }
 
-        return countOrPageInfoSelected;
+        return true;
     }
 
     /// <summary>

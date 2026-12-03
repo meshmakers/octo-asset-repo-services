@@ -148,7 +148,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result);
         }
         else
         {
@@ -173,7 +173,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         var topLevel = await ExecuteAsync(
             "{ runtime { assetRepositoryIntegrationTestCar(first: -2) { items { rtId } } } }");
 
-        nested.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(nested);
         _fixture.SerializeGraphQl(nested).Should().NotContain(Reading1);
         topLevel.Errors.Should().ContainSingle().Which.Code.Should().Be("ASSET1007");
     }
@@ -211,7 +211,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         // Abuse case: the navigation resolver filters by keys only when it gets one, so this loads every target.
         var result = await ExecuteAsync(Children(lookup));
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result);
         _fixture.SerializeGraphQl(result).Should().NotContain(Reading1);
     }
 
@@ -234,7 +234,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """, """{ "n": 5000 }""", Principal());
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """);
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result, "kids");
         _fixture.SerializeGraphQl(result).Should().NotContain(Reading1);
     }
 
@@ -387,7 +387,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result, "targets");
         }
         else
         {
@@ -415,7 +415,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
 
         if (refused)
         {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+            NestedRefusalsOnly(result, "definitions");
         }
         else
         {
@@ -442,7 +442,130 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
             }
             """);
 
-        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        NestedRefusalsOnly(result, "associations");
+    }
+
+    // --- indirect navigations, aggregations and 'after' without 'first' ---
+
+    private static string Nested(string form, string arguments, string selection)
+    {
+        var withComma = arguments.Length == 0 ? "" : ", " + arguments;
+        return form switch
+        {
+            "TypedNavigation" => $$"""
+                { runtime { assetRepositoryIntegrationTestCar(first: 10) { items { rtId
+                    children(ckTypeIds: ["{{ReadingCkTypeId}}"]{{withComma}}) { {{selection}} } } } } }
+                """,
+            "IndirectOfTypedEntity" => $$"""
+                { runtime { assetRepositoryIntegrationTestCar(first: 10) { items { rtId
+                    associations(roleId: "System/ParentChild", direction: INBOUND, ckId: "{{ReadingCkTypeId}}", includeIndirect: true{{withComma}}) { {{selection}} } } } } }
+                """,
+            "IndirectGenericTargets" => $$"""
+                { runtime { runtimeEntities(ckId: "{{CarCkTypeId}}", first: 10) { items { rtId
+                    associations { targets(roleId: "System/ParentChild", direction: INBOUND, ckId: "{{ReadingCkTypeId}}", includeIndirect: true{{withComma}}) { {{selection}} } } } } } }
+                """,
+            _ => throw new ArgumentOutOfRangeException(nameof(form), form, null)
+        };
+    }
+
+    [Theory]
+    [InlineData(RuntimeQueryGuardMode.Warn, "IndirectOfTypedEntity", "totalCount")]
+    [InlineData(RuntimeQueryGuardMode.Warn, "IndirectGenericTargets", "pageInfo { hasNextPage }")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectOfTypedEntity", "pageInfo { hasNextPage }")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectOfTypedEntity", "totalCount pageInfo { hasNextPage endCursor }")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectGenericTargets", "totalCount")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectGenericTargets", "totalCount pageInfo { hasNextPage endCursor }")]
+    public async Task IndirectNavigationWithoutItems_IsCountOnly_AndRunsInEveryMode(RuntimeQueryGuardMode mode,
+        string form, string selection)
+    {
+        // The count-only form loads no target (NestedAssociationTakeReachesRepositoryTests), so it is bounded.
+        _options.Mode = mode;
+
+        var result = await ExecuteAsync(Nested(form, "", selection));
+
+        result.Errors.Should().BeNullOrEmpty();
+        Measurements().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(RuntimeQueryGuardMode.Warn, "TypedNavigation")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "TypedNavigation")]
+    public async Task AggregationWithoutItemsAndWithoutFirst_FollowsTheMode(RuntimeQueryGuardMode mode, string form)
+    {
+        // A nested aggregation is computed from the loaded targets: without 'first' it loads every target. Only the
+        // typed navigation connections carry 'aggregation'; the generic ones (RtEntityGenericDtoConnection, also every
+        // indirect navigation) have no such field (Schema_GenericConnectionsHaveNoAggregation).
+        _options.Mode = mode;
+
+        var result = await ExecuteAsync(Nested(form, "", "totalCount aggregation { count }"));
+
+        if (mode == RuntimeQueryGuardMode.Enforce)
+        {
+            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        }
+        else
+        {
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        Measurements().Should().ContainSingle().Which.Should()
+            .Contain(RuntimeQueryGuardMetrics.ModeLabel, mode == RuntimeQueryGuardMode.Enforce ? "enforce" : "warn");
+    }
+
+    [Fact]
+    public async Task Schema_GenericConnectionsHaveNoAggregation()
+    {
+        // So an indirect navigation (always a generic connection) cannot ask for an aggregation at all.
+        foreach (var form in new[] { "IndirectOfTypedEntity", "IndirectGenericTargets" })
+        {
+            var result = await ExecuteAsync(Nested(form, "", "aggregation { count }"));
+
+            result.Errors.Should().ContainSingle().Which.Code.Should().Be("FIELDS_ON_CORRECT_TYPE", form);
+        }
+    }
+
+    [Theory]
+    [InlineData("TypedNavigation")]
+    public async Task Enforce_AggregationWithFirstWithinTheLimitRuns(string form)
+    {
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+
+        var result = await ExecuteAsync(Nested(form, "first: 5", "aggregation { count }"));
+
+        result.Errors.Should().BeNullOrEmpty();
+        Measurements().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(RuntimeQueryGuardMode.Warn, "TypedNavigation")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "TypedNavigation")]
+    [InlineData(RuntimeQueryGuardMode.Warn, "IndirectOfTypedEntity")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectOfTypedEntity")]
+    [InlineData(RuntimeQueryGuardMode.Warn, "IndirectGenericTargets")]
+    [InlineData(RuntimeQueryGuardMode.Enforce, "IndirectGenericTargets")]
+    public async Task AfterWithoutFirst_IsAnsweredByTheCountPath_AndRefusedByTheItemPath(RuntimeQueryGuardMode mode,
+        string form)
+    {
+        // The documented difference (docs/runtime-query-guard.md): the count-only form answers the total whatever the
+        // paging arguments say; the item path needs 'first' with 'after' - the guard refuses it in Enforce (no first),
+        // the engine refuses it in Warn (PagingNeeded) before it loads a target.
+        _options.Mode = mode;
+        var after = $"after: \"{ConnectionUtils.OffsetToCursor(0)}\"";
+
+        var count = await ExecuteAsync(Nested(form, after, "totalCount pageInfo { hasNextPage }"));
+        var items = await ExecuteAsync(Nested(form, after, "items { __typename }"));
+
+        count.Errors.Should().BeNullOrEmpty();
+        _fixture.SerializeGraphQl(count).Should().MatchRegex("\"totalCount\":[1-9]");
+        items.Errors.Should().NotBeNullOrEmpty();
+        if (mode == RuntimeQueryGuardMode.Enforce)
+        {
+            items.Errors.Should().OnlyContain(e => e.Code == "ASSET1007");
+        }
+        else
+        {
+            items.Errors.Should().NotContain(e => e.Code == "ASSET1007");
+        }
     }
 
     // --- Every navigation connection of the real schema is guarded ---
@@ -524,10 +647,12 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         public Task AfterExecutionAsync(IExecutionContext context) => Task.CompletedTask;
     }
 
+    // The parent pages with first: 1, within every MaxPageSize a test sets, so a refusal can only come from
+    // the navigation (NestedRefusalsOnly checks that each error ends in 'children').
     private static string Children(string arguments) => $$"""
         {
           runtime {
-            assetRepositoryIntegrationTestCar(first: 10) {
+            assetRepositoryIntegrationTestCar(first: 1) {
               items {
                 children({{arguments}}, ckTypeIds: ["{{ReadingCkTypeId}}"]) {
                   items { ... on AssetRepositoryIntegrationTestVehicleReading { rtId } }
@@ -537,6 +662,14 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
           }
         }
         """;
+
+    // Every error is an ASSET1007 of the navigation itself: its path ends in the navigation field, not in the parent.
+    private static void NestedRefusalsOnly(ExecutionResult result, string navigationField = "children")
+    {
+        result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1007");
+        result.Errors!.Should().OnlyContain(e => e.Path != null && Equals(e.Path.Last(), navigationField),
+            $"the refusal is the navigation's own ({navigationField}), not the parent's");
+    }
 
     private async Task<ExecutionResult> ExecuteAsync(string query)
     {
