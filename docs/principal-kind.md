@@ -15,7 +15,7 @@ or refuse writes by this kind; types without the block ignore it. Source: `Secur
 |---------|---------------------------------|
 | GraphQL queries and mutations (incl. CK methods) | `GraphQL.Helpers.GetSecurityContext` → `RtSecurityContext.PrincipalKind` of the request session (`OctoSessionListener`, `RtEntityMutation*`, method resolver) |
 | REST (Files, LargeBinaries and every other route that opens a caller session) | the same `GetSecurityContext(HttpContext.User)` |
-| `POST Models/ImportRt` (user path) | `ImportRtCommandRequest.InitiatedByPrincipalKind` (and the caller's roles in `InitiatedByRoleNames`) → bot services `ImportModelJob` → `RtImportCallerContext.UserInitiated(subject, kind, roles)`; with the roles the engine also applies the caller's data-permission write rules to the import, and an import without roles is judged as a caller without roles (fail closed) |
+| `POST Models/ImportRt` (user path) | `ImportRtCommandRequest.InitiatedByPrincipalKind` (and the caller's roles in `InitiatedByRoleNames`) → bot services `ImportModelJob` → `RtImportCallerContext.UserInitiated(subject, kind, roles)`; with the roles the engine also applies the caller's data-permission write rules to the import, and an import without roles is judged as a caller without roles (fail closed). The endpoint itself needs `DataModelManagement` or `TenantManagement` (`ImportRtPolicy`, `403 ImportRtRoleRequired` in Enforce, see `tenant-enforcement.md`) |
 
 System paths (blueprint install/update, migrations, pipelines, in-process sessions without a principal) stay system
 sessions and are never restricted.

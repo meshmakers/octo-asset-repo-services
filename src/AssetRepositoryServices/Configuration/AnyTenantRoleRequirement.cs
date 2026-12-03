@@ -77,11 +77,8 @@ internal sealed class AnyTenantRoleAuthorizationHandler(
                    ?? RtDefaultWriteMode.AuditOnly;
         switch (mode)
         {
-            case RtDefaultWriteMode.Enforce:
-                context.Fail(new TenantRoleAuthorizationFailureReason(ReasonSource,
-                    $"Access is denied: this operation requires one of the roles '{string.Join("', '", requirement.RoleNames)}' " +
-                    "in the tenant. The token carries none of them; ask a tenant administrator to grant one.",
-                    requirement.ErrorCode));
+            case RtDefaultWriteMode.Off:
+                context.Succeed(requirement);
                 break;
             case RtDefaultWriteMode.AuditOnly:
                 logger.LogWarning(
@@ -91,7 +88,12 @@ internal sealed class AnyTenantRoleAuthorizationHandler(
                 context.Succeed(requirement);
                 break;
             default:
-                context.Succeed(requirement);
+                // Enforce - and any value outside the enum (e.g. a numeric environment variable set outside the chart):
+                // an unknown mode fails closed, it never turns the role check off.
+                context.Fail(new TenantRoleAuthorizationFailureReason(ReasonSource,
+                    $"Access is denied: this operation requires one of the roles '{string.Join("', '", requirement.RoleNames)}' " +
+                    "in the tenant. The token carries none of them; ask a tenant administrator to grant one.",
+                    requirement.ErrorCode));
                 break;
         }
 

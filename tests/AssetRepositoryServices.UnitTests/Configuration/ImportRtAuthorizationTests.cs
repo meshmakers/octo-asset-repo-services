@@ -133,6 +133,16 @@ public class ImportRtAuthorizationTests
         (await Allows(Caller(CommonConstants.OctoApiFullAccess), mode)).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    [InlineData(42)]
+    public async Task RoleLessClient_UndefinedMode_IsRefused_FailClosed(int undefinedMode)
+    {
+        // A mode outside the enum (a numeric environment variable set outside the chart) never turns the check off.
+        (await Allows(Caller(CommonConstants.OctoApiFullAccess), (RtDefaultWriteMode)undefinedMode)).Should().BeFalse();
+    }
+
     [Fact]
     public async Task WithoutTheHandler_NothingSucceeds_FailClosed()
     {
