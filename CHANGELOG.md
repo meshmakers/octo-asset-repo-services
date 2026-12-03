@@ -38,6 +38,16 @@
   bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`. The caller inventory found no GraphQL
   caller that selects an aggregation without `first`. Known gap, documented: the `rows` of a persisted or transient query
   take the count path for `totalCount` alone; `pageInfo` or `__typename` alone without `first` still loads every row.
+- AB#10393 New: counter `octo.graphql.deprecated.calls` (meter `Meshmakers.Octo.GraphQlDeprecation`, Dash0
+  `octo_graphql_deprecated_calls_total`): one increment per executed selection of a deprecated GraphQL field or mutation
+  (a field with a deprecation reason, `@deprecated` in SDL), labels `field` (`<type>.<field>`, capped at 1000 values),
+  `operation_type`, `client_id` (the rules of `octo.rest.deprecated.calls`, shared code from octo-common-services) and
+  `outcome` (`ok`/`error`); never tenant, user, `sub`, argument or token. Introspection, validation failures and
+  not-deprecated fields never count; requests without deprecated fields are unchanged. Needs the octo-common-services
+  package with `DeprecatedCallClientId`. Tests `GraphQlDeprecationCounterTests` (unit) and
+  `ArchiveMethodFacadeTests.DeprecatedStreamDataMutation_IsCounted_TheMethodAndIntrospectionAreNot`. Docs:
+  `docs/graphql-deprecation.md`.
+
 - AB#10365 Fix: `Models/ValidateCk` (MCP `validate_ck_model`) and `Models/ImportCk` with a source draft (MCP
   `import_ck_model`) refuse a draft that compiles to an empty model. The compiler reads only `*.yaml` directly in
   `types/`, `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` and skipped every other file silently,
@@ -61,6 +71,20 @@
   without a blueprint does not wait. Tests `TenantsControllerTests` (`Post_WithBlueprint_*`, `Post_WithoutBlueprint_*`)
   and `CreateTimeBlueprintOrderTests` (controller, engine and MongoDB: both roles after the create, 503 and no tenant
   left, the separate create-then-install path), `CreateTimeBlueprintApplierTests`.
+
+- AB#9350 Docs: `docs/stream-data-management.md` narrows "the guard's WARN line is the only line at Warning or above" to the
+  controller and the guard, names the engine's activation Error line (its message and fields carry no archive id since
+  octo-construction-kit-engine #405, merged as 5669ad5f) and lists the lines at Warning or above that can still name the target id: every line
+  written while the request runs through the ASP.NET Core hosting scope attribute `RequestPath` (exported as a log
+  attribute; host level), the engine's other lines (computed column add, rollup activation, rewind and
+  recompute-not-started, hidden-column re-validation during the request; backfill, repair and recompute failures in the
+  background jobs; not exhaustive), an unhandled fault that ends in a `500`, the
+  store's exception on the audit recorder's Error line; states that a `resultType` outside the enum
+  is refused by model binding before the action runs (new test
+  `ArchiveMethodFacadeHttpTests.AResultTypeOutsideTheEnum_IsRefusedByModelBinding_400_AndAddsNothing`), that every
+  `InvalidOperationException` of a column change answers `400` / `STREAMDATA_ERROR`, and that uploads and downloads of
+  archive data and dumps (octo-bot-services tus and job endpoints) stay REST, out of scope of the Archive methods (AB#5702).
+  No behaviour change.
 
 - AB#9832 Fix: a nested direct navigation connection that selects `pageInfo` without `items`, `edges` or `nodes` (alone or
   with `totalCount`, e.g. `children { totalCount pageInfo { hasNextPage } }` without `first`) no longer loads every
@@ -224,8 +248,11 @@
   `ArchiveMethodFallbackGuard` (AB#9337). **Changed answers:** a token of another tenant is `403` / `METHOD_FORBIDDEN`
   (`tenant-not-allowed`) and a caller whose data permission refuses the archive `403` / `METHOD_FORBIDDEN` (`data-permission`),
   on both paths - before, these endpoints had neither check; update, retry and repair of an unknown computed column answer
-  `400` with the engine message on both paths (update answered an unhandled `500` before); a `resultType` number outside the
-  enum on add is `400` problem details `METHOD_VALIDATION_FAILED` instead of an engine error; on the method path a change that
+  `400` with the engine message on both paths (update answered an unhandled `500` before); a `resultType` value outside the
+  enum on add is refused over HTTP by model binding (`400` validation problem details for `resultType`, as before; the
+  method's own `METHOD_VALIDATION_FAILED` answers only a caller of the method itself); every `InvalidOperationException` of
+  the engine's column change (the known case is an unknown computed column) is `400` / `STREAMDATA_ERROR` with its message on
+  both paths; on the method path a change that
   takes longer than the methods' 60 s limit answers `504` / `METHOD_TIMEOUT` while it keeps running (the direct call had no
   limit). The old WARN line with the archive
   id and the engine message of an engine refusal is gone (Debug with the exception type; the guard's WARN line on the

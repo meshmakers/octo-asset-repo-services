@@ -44,6 +44,7 @@ kit models, and time-series stream data stored in MongoDB.
 | `**/BlueprintLock/**`, `**/ReleasedDocuments/**`, `**/CkModelValidation/**`, `**/CkModelCatalog/**`, `**/CkModelCatalogController.cs`, `**/BlueprintsController.cs`, `**/ModelsController.cs` | `docs/ck-model-api.md` |
 | `**/UpgradeGuard/**`, `**/*CkUpgrade*.cs`, `**/Services/Ck*.cs`, `**/CkModelLibraryStatus*.cs`, `**/CkModelCatalogController.cs`, `**/BlueprintsMutation.cs` | `docs/ck-model-import.md` |
 | `**/Types/Meta/**`, `**/Types/Rt*.cs`, `**/Mapping/**`, `**/OctoBuilder.cs`, `**/RecordMember*.cs`, `**/HiddenAttribute*.cs`, `**/*WriteGuard*.cs`, `**/AccessQuery*.cs` | `docs/ck-v2.md` |
+| `**/DeprecatedField*.cs`, `**/GraphQlDeprecation*.cs` | `docs/graphql-deprecation.md` |
 | `**/GraphQL/Methods/**`, `**/*ParentTenant*.cs`, `**/OneMethodCallPerRequestRule.cs`, `**/CkV2/*MethodMutation*Tests.cs`, `**/CkV2/AsyncMethod*Tests.cs` | `docs/method-gateway.md` |
 | `**/Services/Methods/**`, `**/GraphQL/MethodHandlers/**`, `**/MethodHandlersQuery*.cs`, `**/*MethodIdempotency*Tests.cs` | `docs/method-idempotency-audit.md` |
 | `**/GatewayOwnedMethod*.cs`, `**/GenericCreate*.cs`, `**/OctoSessionAmbient*.cs`, `**/CkMethodTargetAccess*.cs`, `tests/*MethodCanaryScan/**`, `**/Adversarial/**` | `docs/method-in-process.md` |
@@ -170,6 +171,9 @@ docker build -f src/AssetRepositoryServices/Dockerfile \
 - **Do not add a guard call inside a runtime-query resolver;** wrap the field in `RuntimeQueryGuardSchemaVisitor`
   (`docs/runtime-queries.md`).
 - **Never log a method call's target id, parameters or caller token,** also not in refusals (`docs/method-gateway.md`).
+- **Deprecate a GraphQL field or mutation only with its deprecation reason** (`.DeprecationReason(...)` or the
+  `deprecationReason` parameter of the `GraphQL/Helpers.cs` field helpers): then it is `@deprecated` in the schema and
+  counted in `octo.graphql.deprecated.calls`; never count it by hand (`docs/graphql-deprecation.md`).
 - **GraphQL types are cached and reused, so they must be thread-safe.** Use the UTC `DateTime` scalar, never the stock
   `DateTimeGraphType` (`docs/architecture.md`).
 - **Secret attributes are never returned,** neither plaintext nor the stored envelope (`docs/secret-attributes.md`).

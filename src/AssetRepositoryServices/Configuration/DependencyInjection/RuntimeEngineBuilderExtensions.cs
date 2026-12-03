@@ -313,6 +313,10 @@ public static class RuntimeEngineBuilderExtensions
             .AddDocumentListener<OctoSessionListener>()
             .AddDocumentListener<MutationScopeListener>()
             .AddDocumentListener<MongoStatsListener>()
+            // octo.graphql.deprecated.calls - the visitor wraps only deprecated fields, the listener counts
+            // their executed selections once per request with the outcome (docs/graphql-deprecation.md).
+            .AddDocumentListener<DeprecatedFieldUsageListener>()
+            .AddSchemaVisitor<DeprecatedFieldSchemaVisitor>()
             // AB#7020: one method call per mutation request, refused in the validation phase (also for cached documents).
             .AddValidationRule<OneMethodCallPerRequestRule>(useForCachedDocuments: true)
             // AB#8898: the unbounded runtime-entity query guard in front of the entry-point resolvers (API boundary only).
@@ -344,6 +348,8 @@ public static class RuntimeEngineBuilderExtensions
             sp.GetService<IConfiguration>()?.GetSection(RuntimeQueryGuardOptions.SectionName).Bind(o));
         builder.Services.AddMetrics();
         builder.Services.TryAddSingleton<RuntimeQueryGuardMetrics>();
+        builder.Services.TryAddSingleton<GraphQlDeprecationMetrics>();
+        builder.Services.TryAddSingleton<DeprecatedFieldUsageTracker>();
         builder.Services.TryAddSingleton<RuntimeQueryGuard>();
 
         // Server-side time limit of runtime-entity queries (maxTimeMS), default 120 s, 0 = off. Bound from the
