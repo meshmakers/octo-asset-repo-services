@@ -368,10 +368,12 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     {
         _fixture.SetMode(null); // LogOnly: the guard lets the write pass, the engine decides.
         var missingRtId = OctoObjectId.GenerateNewId().ToString();
-        var serviceAccountName = await ReadAsync(ServiceAccountType, _serviceAccountRtId, "name");
-        var repositoryName = await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "name");
+        var serviceAccountChanged = await ReadChangedAsync(ServiceAccountType, _serviceAccountRtId);
+        var repositoryChanged = await ReadChangedAsync(HelmRepositoryType, _legitRepositoryRtId);
+        serviceAccountChanged.Should().NotBeNullOrEmpty();
+        repositoryChanged.Should().NotBeNullOrEmpty();
 
-        // "name" is an attribute of the sibling and of the guarded types, so a write that got through would show.
+        // Any write that got through would move the change timestamp of the stored record.
         async Task<string> UpdateAnswerAsync(string rtId) => Normalize(await UpdateAsync(RoleLessClient(), MqttType,
             rtId, ("name", "rewritten-through-the-sibling"), ("host", "attacker.example.invalid")), rtId);
 
@@ -390,17 +392,29 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
         updateOfTheRepository.Should().Be(updateOfAMissingRtId);
         deleteOfAMissingRtId.Should().NotEndWith("errors: ", "the missing rtId must be refused");
         deleteOfTheApplication.Should().Be(deleteOfAMissingRtId);
-        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "name")).Should().Be(serviceAccountName);
+        (await ReadChangedAsync(ServiceAccountType, _serviceAccountRtId)).Should().Be(serviceAccountChanged);
         (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
             .Should().Be("https://identity.example.invalid/");
-        (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "name")).Should().Be(repositoryName);
+        (await ReadChangedAsync(HelmRepositoryType, _legitRepositoryRtId)).Should().Be(repositoryChanged);
         (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "repositoryUrl"))
             .Should().Be("https://charts.example.invalid/legit/");
         (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
 
         // Control: nothing refuses this caller in general - the same update of an entity stored as the sibling passes.
-        AssertAllowed(await UpdateAsync(RoleLessClient(), MqttType, _mqttRtId, ("name", "renamed-by-the-caller")));
-        (await ReadAsync(MqttType, _mqttRtId, "name")).Should().Be("renamed-by-the-caller");
+        AssertAllowed(await UpdateAsync(RoleLessClient(), MqttType, _mqttRtId, ("name", "renamed-by-the-caller"),
+            ("host", "broker-of-the-caller.example.invalid")));
+        (await ReadAsync(MqttType, _mqttRtId, "host")).Should().Be("broker-of-the-caller.example.invalid");
+    }
+
+    /// <summary>The change timestamp of a stored record, read as the tenant manager.</summary>
+    private async Task<string?> ReadChangedAsync(string ckTypeId, string rtId)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { runtimeEntities(ckId: "{{ckTypeId}}", rtIds: ["{{rtId}}"]) { items { rtChangedDateTime } } } }
+            """, user: TenantManager());
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        return JObject.Parse(_fixture.SerializeGraphQl(result))
+            .SelectToken("data.runtime.runtimeEntities.items[0].rtChangedDateTime")?.ToString();
     }
 
     /// <summary>The data and the errors (code and message) of a result, the rtId replaced.</summary>
