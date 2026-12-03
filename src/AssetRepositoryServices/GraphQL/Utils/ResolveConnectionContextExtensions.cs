@@ -184,6 +184,13 @@ internal static class ResolveConnectionContextExtensions
             context.Errors.Add(new ExecutionError(streamDataReadRoleRequired.Message, streamDataReadRoleRequired)
                 { Code = AssetRepositoryServiceConstants.StreamDataReadRoleRequiredCode });
         }
+        else if (exception is CommunicationWriteRoleRequiredException communicationWriteRoleRequired)
+        {
+            // AB#10464: the stable code of the communication write guard (Enforce mode); the same code as the
+            // communication controller's REST 403.
+            context.Errors.Add(new ExecutionError(communicationWriteRoleRequired.Message, communicationWriteRoleRequired)
+                { Code = CommunicationWriteRoleGuard.RoleRequiredErrorCode });
+        }
         else if (ReleasedDocumentError.TryCreateGraphQlError(exception, out var releasedDocumentError))
         {
             // Before the PersistenceException branch: the engine's released-document refusals derive from it but answer

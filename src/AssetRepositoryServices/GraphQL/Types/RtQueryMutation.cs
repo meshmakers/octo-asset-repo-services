@@ -111,6 +111,9 @@ internal sealed class RtQueryMutation : RtMutationBase
                 entityUpdateInfos.Select(e => e.CkTypeId), associationUpdateInfoList);
             // AB#8042: query rows cannot write identity associations either.
             IdentityOwnedWriteGuard.EnsureAssociationsWritable(associationUpdateInfoList);
+            // AB#10464: deploy-deciding communication types need CommunicationManagement or TenantManagement.
+            EnsureCommunicationWritesAllowed(context, ckCacheService,
+                CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, associationUpdateInfoList));
 
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos,
@@ -148,6 +151,9 @@ internal sealed class RtQueryMutation : RtMutationBase
             // AB#6171: deleting files and folders goes through runtimeEntities.delete (recursive, erases bytes).
             Services.Files.FileSystemMutationGuard.EnsureNotInQueryMutation(
                 entityUpdateInfos.Select(e => e.CkTypeId), []);
+            // AB#10464: deploy-deciding communication types need CommunicationManagement or TenantManagement.
+            EnsureCommunicationWritesAllowed(context, context.GetCkCacheService(),
+                CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, []));
 
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos, operationResult);
@@ -229,6 +235,9 @@ internal sealed class RtQueryMutation : RtMutationBase
                 inputObjects.Select(i => i.Item.CkTypeId), associationUpdateInfoList);
             // AB#8042: query rows cannot write identity associations either.
             IdentityOwnedWriteGuard.EnsureAssociationsWritable(associationUpdateInfoList);
+            // AB#10464: deploy-deciding communication types need CommunicationManagement or TenantManagement.
+            EnsureCommunicationWritesAllowed(context, ckCacheService,
+                CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, associationUpdateInfoList));
 
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos,

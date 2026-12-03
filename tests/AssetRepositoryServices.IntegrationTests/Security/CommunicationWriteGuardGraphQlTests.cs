@@ -1,0 +1,436 @@
+using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
+using GraphQL;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Collections;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Security;
+
+/// <summary>
+///     AB#10464 against the real System.Communication 4.26.0 model. Invariant: a caller without
+///     <c>CommunicationManagement</c> or <c>TenantManagement</c> changes no attribute and no association of a workload
+///     (Adapter, Application, AdapterPool), deployment site, Helm repository or service-account configuration, and creates or
+///     deletes none, through the generic GraphQL API. One test per abuse case of the Bug (1-6) plus the service-account issuer
+///     case; controls for every legitimate writer; LogOnly lets the write pass and logs it.
+/// </summary>
+[Collection(CommunicationWriteGuardCollection.Name)]
+public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
+{
+    private const string ApplicationType = "System.Communication/Application";
+    private const string AdapterType = "System.Communication/Adapter";
+    private const string HelmRepositoryType = "System.Communication/HelmRepositoryConfiguration";
+    private const string DeploymentSiteType = "System.Communication/DeploymentSite";
+    private const string ServiceAccountType = "System.Communication/ServiceAccountConfiguration";
+    private const string CustomerType = "AssetRepositoryIntegrationTest/Customer";
+
+    private const string CreateMutation = """
+        mutation ($entities: [RtEntityInput!]!) { runtime { runtimeEntities { create(entities: $entities) { rtId } } } }
+        """;
+
+    private const string UpdateMutation = """
+        mutation ($entities: [RtEntityUpdate!]!) { runtime { runtimeEntities { update(entities: $entities) { rtId } } } }
+        """;
+
+    private const string DeleteMutation = """
+        mutation ($entities: [RtEntityId!]!) { runtime { runtimeEntities { delete(entities: $entities) } } }
+        """;
+
+    private readonly CommunicationWriteGuardFixture _fixture;
+
+    private string _applicationRtId = string.Empty;
+    private string _adapterRtId = string.Empty;
+    private string _legitRepositoryRtId = string.Empty;
+    private string _attackerRepositoryRtId = string.Empty;
+    private string _siteRtId = string.Empty;
+    private string _serviceAccountRtId = string.Empty;
+
+    public CommunicationWriteGuardGraphQlTests(CommunicationWriteGuardFixture fixture, ITestOutputHelper output)
+    {
+        _fixture = fixture;
+        _fixture.OutputHelper = output;
+    }
+
+    // ---- principals (token shapes as the identity service issues them; claim names only) ----
+
+    private static ClaimsPrincipal Token(params (string Type, string Value)[] claims) =>
+        new(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)), "Bearer"));
+
+    /// <summary>A confidential client with octo_api and no role (the probe client of Ariadne's repro).</summary>
+    private static ClaimsPrincipal RoleLessClient() =>
+        Token(("client_id", "ab10464-noroles"), ("scope", "octo_api"));
+
+    /// <summary>A tenant user with a role that is not a communication writer.</summary>
+    private static ClaimsPrincipal UserWithoutCommunicationRole() =>
+        Token(("sub", "65f0c0ffee65f0c0ffee1046"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "Development"));
+
+    /// <summary>The CD client after AB#9894: only the narrow deploy role, which the methods accept, not generic writes.</summary>
+    private static ClaimsPrincipal WorkloadDeploymentClient() =>
+        Token(("client_id", "ci-deploy-test"), ("scope", "octo_api"), ("role", "WorkloadDeployment"));
+
+    /// <summary>Studio user of the Integration section; also pipeline service accounts hold this role.</summary>
+    private static ClaimsPrincipal CommunicationManager() =>
+        Token(("sub", "65f0c0ffee65f0c0ffee1047"), ("amr", "pwd"), ("scope", "octo_api"),
+            ("role", "CommunicationManagement"));
+
+    /// <summary>Tenant administrator (seeds the data of the tests).</summary>
+    private static ClaimsPrincipal TenantManager() =>
+        Token(("sub", "65f0c0ffee65f0c0ffee1048"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "TenantManagement"));
+
+    /// <summary>A client holding CommunicationManagement (pipeline service account, a CD client given the role by AB#10048).</summary>
+    private static ClaimsPrincipal CommunicationManagerClient() =>
+        Token(("client_id", "pipeline-sa-test"), ("scope", "octo_api"), ("role", "CommunicationManagement"));
+
+    // ---- setup: one site, two repositories, an application and an adapter with its service account ----
+
+    public async ValueTask InitializeAsync()
+    {
+        _fixture.SetMode(null);
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        _legitRepositoryRtId = await CreateAsync(HelmRepositoryType, $"legit-{tag}",
+            ("repositoryUrl", "https://charts.example.invalid/legit/"), ("channel", 1));
+        _attackerRepositoryRtId = await CreateAsync(HelmRepositoryType, $"attacker-{tag}",
+            ("repositoryUrl", "https://charts.example.invalid/attacker/"), ("channel", 1));
+        _siteRtId = await CreateAsync(DeploymentSiteType, $"site-{tag}",
+            ("communicationState", 0), ("configurationState", 0), ("environment", 1), ("deploymentState", 0));
+        _serviceAccountRtId = await CreateAsync(ServiceAccountType, $"sa-{tag}",
+            ("clientId", $"adapter-sa-{tag}"), ("issuerUri", "https://identity.example.invalid/"));
+        _applicationRtId = await CreateAsync(ApplicationType, $"app-{tag}", WorkloadAttributes("legit-chart", "1.2.0"));
+        _adapterRtId = await CreateAsync(AdapterType, $"adapter-{tag}",
+            WorkloadAttributes("octo-mesh-adapter", "3.0.0")
+                .Concat([("communicationState", 0), ("configurationState", 0), ("lastSyncedSequenceNumber", 0)])
+                .ToArray());
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _fixture.SetMode(null);
+        return ValueTask.CompletedTask;
+    }
+
+    // ---- abuse case 1: chart, repository and values of an Application or Adapter ----
+
+    [Fact]
+    public async Task AbuseCase1_RoleLessClient_CannotRedirectChartRepositoryOrValues()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId,
+            ("chartName", "injected-chart")));
+        AssertRefused(await UpdateAsync(RoleLessClient(), AdapterType, _adapterRtId,
+            ("valuesYaml", "# injected-marker")));
+        AssertRefused(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId,
+            ("helmRepository", new object[]
+            {
+                new { target = new { rtId = _attackerRepositoryRtId, ckTypeId = HelmRepositoryType }, modOption = "CREATE" }
+            })));
+        // the edge from the other end: the repository side of the same association
+        AssertRefused(await UpdateAsync(RoleLessClient(), HelmRepositoryType, _attackerRepositoryRtId,
+            ("repositoryUrl", "https://attacker.example.invalid/charts/")));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+        (await ReadAsync(AdapterType, _adapterRtId, "valuesYaml")).Should().BeNullOrEmpty();
+    }
+
+    // ---- abuse case 2: cluster secrets flag by a tenant user without a communication role ----
+
+    [Fact]
+    public async Task AbuseCase2_UserWithoutCommunicationRole_CannotSetReceivesClusterSecrets()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(UserWithoutCommunicationRole(), ApplicationType, _applicationRtId,
+            ("receivesClusterSecrets", true)));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "receivesClusterSecrets")).Should().Be("False");
+    }
+
+    // ---- abuse case 3: SecretDefaults of an Application ----
+
+    [Fact]
+    public async Task AbuseCase3_RoleLessClient_CannotReplaceSecretDefaults()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId,
+            ("secretDefaults", new object[] { new { key = "CAPTCHA_SECRET", value = "attacker-value" } })));
+    }
+
+    // ---- abuse case 4: chart version downgrade outside SetChartVersion-1 ----
+
+    [Fact]
+    public async Task AbuseCase4_RoleLessClient_CannotDowngradeChartVersionGenerically()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId, ("chartVersion", "0.0.1")));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartVersion")).Should().Be("1.2.0");
+    }
+
+    // ---- abuse case 5: create and delete ----
+
+    [Fact]
+    public async Task AbuseCase5_RoleLessClient_CannotCreateOrDeleteWorkloads()
+    {
+        _fixture.SetMode("Enforce");
+
+        var create = await _fixture.ExecuteGraphQlAsync(CreateMutation, Serialize(new
+        {
+            entities = new[] { Entity(ApplicationType, "attacker-app", WorkloadAttributes("attacker-chart", "6.6.6")) }
+        }), RoleLessClient());
+        AssertRefused(create);
+
+        AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
+        {
+            entities = new[] { new { rtId = _applicationRtId, ckTypeId = ApplicationType } }
+        }), RoleLessClient()));
+        AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
+        {
+            entities = new[] { new { rtId = _siteRtId, ckTypeId = DeploymentSiteType } }
+        }), RoleLessClient()));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+    }
+
+    [Fact]
+    public async Task AbuseCase5_NamingABaseType_DoesNotBypassTheGuard()
+    {
+        _fixture.SetMode("Enforce");
+
+        // A delete that names the abstract base type can hit the stored Application.
+        AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
+        {
+            entities = new[] { new { rtId = _applicationRtId, ckTypeId = "System.Communication/DeployableWorkload" } }
+        }), RoleLessClient()));
+    }
+
+    // ---- abuse case 6: legitimate writers keep working ----
+
+    [Fact]
+    public async Task AbuseCase6_CommunicationManagementAndTenantManagement_StillWrite()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertAllowed(await UpdateAsync(CommunicationManager(), ApplicationType, _applicationRtId, ("chartVersion", "1.3.0")));
+        AssertAllowed(await UpdateAsync(CommunicationManagerClient(), AdapterType, _adapterRtId, ("cpuRequest", "250m")));
+        AssertAllowed(await UpdateAsync(TenantManager(), ApplicationType, _applicationRtId,
+            ("helmRepository", new object[]
+            {
+                new { target = new { rtId = _legitRepositoryRtId, ckTypeId = HelmRepositoryType }, modOption = "CREATE" }
+            })));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartVersion")).Should().Be("1.3.0");
+    }
+
+    [Fact]
+    public async Task AbuseCase6_WorkloadDeploymentClient_UsesTheMethodsNotGenericWrites()
+    {
+        _fixture.SetMode("Enforce");
+
+        // AB#9894: the CD role admits SetChartVersion-1 and Deploy-1 only; a generic update stays refused.
+        AssertRefused(await UpdateAsync(WorkloadDeploymentClient(), ApplicationType, _applicationRtId,
+            ("chartVersion", "9.9.9")));
+    }
+
+    // ---- service-account configuration: issuer redirect (Odin, AB#10464) ----
+
+    [Fact]
+    public async Task ServiceAccountIssuer_RoleLessClient_CannotRedirectTheAdapterCredentials()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), ServiceAccountType, _serviceAccountRtId,
+            ("issuerUri", "https://attacker.example.invalid/")));
+        // nor link another service account to the adapter
+        AssertRefused(await UpdateAsync(RoleLessClient(), AdapterType, _adapterRtId,
+            ("pipelineServiceAccount", new object[]
+            {
+                new { target = new { rtId = _serviceAccountRtId, ckTypeId = ServiceAccountType }, modOption = "CREATE" }
+            })));
+
+        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
+            .Should().Be("https://identity.example.invalid/");
+    }
+
+    // ---- octo-cli SetWorkloadResources / MCP WorkloadResourcesAccess: a clear code, no 500 ----
+
+    [Fact]
+    public async Task SetWorkloadResourcesDocument_RoleLessCaller_GetsTheStableCode()
+    {
+        _fixture.SetMode("Enforce");
+
+        // The document of octo-cli WorkloadResourcesAccess.AdapterMutation (and the MCP copy), typed update.
+        var result = await _fixture.ExecuteGraphQlAsync("""
+            mutation updateWorkloadResources($entity: SystemCommunicationAdapterInputUpdate!) { runtime {
+              systemCommunicationAdapters { update(entities: [$entity]) { rtId cpuRequest } } } }
+            """, Serialize(new { entity = new { rtId = _adapterRtId, item = new { cpuRequest = "4000m" } } }),
+            RoleLessClient());
+
+        AssertRefused(result);
+    }
+
+    // ---- staging ----
+
+    [Fact]
+    public async Task LogOnly_TheWritePasses_AndTheCallerIsLogged()
+    {
+        _fixture.SetMode(null);
+        var logStart = LogCount();
+
+        AssertAllowed(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId, ("chartName", "logonly-chart")));
+
+        LogsSince(logStart).Should().Contain(l =>
+            l.Contains("would be refused") && l.Contains("ab10464-noroles") && l.Contains(ApplicationType));
+        LogsSince(logStart).Where(l => l.Contains("AB#10464")).Should()
+            .NotContain(l => l.Contains("logonly-chart"), "the guard's line names no entity value");
+    }
+
+    [Fact]
+    public async Task InvalidMode_FailsClosed()
+    {
+        _fixture.SetMode("Enforc");
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId, ("chartName", "typo-chart")));
+    }
+
+    [Fact]
+    public async Task OtherTypes_AreNotJudged()
+    {
+        _fixture.SetMode("Enforce");
+
+        var result = await _fixture.ExecuteGraphQlAsync(CreateMutation, Serialize(new
+        {
+            entities = new[]
+            {
+                Entity(CustomerType, $"cust-{Guid.NewGuid():N}",
+                    ("firstName", "A"), ("lastName", "B"), ("street", "S 1"), ("postalCode", "1234"), ("city", "C"))
+            }
+        }), RoleLessClient());
+
+        result.Errors?.Select(e => e.Code).Should().NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode);
+    }
+
+    // ---- drift: every type that carries what a deploy installs is guarded ----
+
+    [Fact]
+    public void EveryTypeWithDeployDecidingFields_IsGuarded()
+    {
+        var ckCache = _fixture.Provider!.GetRequiredService<ICkCacheService>();
+        var tenantId = _fixture.GetSystemContext().TenantId;
+        var deployDeciding = new[]
+        {
+            "ChartName", "ChartVersion", "ValuesYaml", "ReceivesClusterSecrets", "SecretDefaults", "RepositoryUrl",
+            "IssuerUri"
+        };
+
+        var types = ckCache.GetCkTypes(tenantId)
+            .Where(t => t.CkTypeId.ToRtCkId().ModelId == "System.Communication")
+            .Where(t => t.AllAttributes.Values.Any(a => deployDeciding.Contains(a.AttributeName)) ||
+                        t.CkTypeId.ToRtCkId().ElementId.Name == "DeploymentSite")
+            .ToList();
+
+        types.Should().NotBeEmpty();
+        types.Select(t => t.CkTypeId.ToRtCkId()).Should().OnlyContain(id =>
+            CommunicationWriteRoleGuard.IsGuarded(ckCache, tenantId, id, true),
+            "a new type with deploy-deciding fields must be listed in CommunicationWriteRoleGuard.GuardedTypes or " +
+            "derive from a listed type");
+        // every concrete workload type of the model is covered
+        types.Select(t => "System.Communication/" + t.CkTypeId.ToRtCkId().ElementId.Name).Should().Contain(
+            [ApplicationType, AdapterType, "System.Communication/AdapterPool", HelmRepositoryType, ServiceAccountType,
+                DeploymentSiteType]);
+        // a later element version of a listed type stays guarded, even before the tenant knows it
+        CommunicationWriteRoleGuard.IsGuarded(ckCache, tenantId,
+            new RtCkId<CkTypeId>("System.Communication/DeployableWorkload-2"), true).Should().BeTrue();
+    }
+
+    // ---- helpers ----
+
+    private static (string, object?)[] WorkloadAttributes(string chartName, string chartVersion) =>
+    [
+        ("chartName", chartName), ("chartVersion", chartVersion), ("deploymentState", 0),
+        ("receivesClusterSecrets", false), ("ingressEnabled", false), ("lifecycleMode", 0),
+        ("idleTimeoutMinutes", 30), ("lifecycleState", 0), ("onDemandCapable", false)
+    ];
+
+    private static object Entity(string ckTypeId, string name, params (string Name, object? Value)[] attributes) =>
+        new
+        {
+            ckTypeId,
+            attributes = attributes.Select(a => new { attributeName = a.Name, value = a.Value })
+                .Prepend(new { attributeName = "name", value = (object?)name }).ToArray()
+        };
+
+    private async Task<string> CreateAsync(string ckTypeId, string name, params (string Name, object? Value)[] attributes)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync(CreateMutation,
+            Serialize(new { entities = new[] { Entity(ckTypeId, name, attributes) } }), TenantManager());
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        return JObject.Parse(_fixture.SerializeGraphQl(result))
+            .SelectToken("data.runtime.runtimeEntities.create[0].rtId")!.Value<string>()!;
+    }
+
+    private Task<ExecutionResult> UpdateAsync(ClaimsPrincipal user, string ckTypeId, string rtId,
+        params (string Name, object? Value)[] attributes) =>
+        _fixture.ExecuteGraphQlAsync(UpdateMutation, Serialize(new
+        {
+            entities = new[]
+            {
+                new
+                {
+                    rtId,
+                    item = new
+                    {
+                        ckTypeId,
+                        attributes = attributes.Select(a => new { attributeName = a.Name, value = a.Value }).ToArray()
+                    }
+                }
+            }
+        }), user);
+
+    private async Task<string?> ReadAsync(string ckTypeId, string rtId, string attributeName)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { runtimeEntities(ckId: "{{ckTypeId}}", rtIds: ["{{rtId}}"]) { items {
+              attributes(attributeNames: ["{{attributeName}}"]) { items { attributeName value } } } } } }
+            """, user: TenantManager());
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        return JObject.Parse(_fixture.SerializeGraphQl(result))
+            .SelectToken("data.runtime.runtimeEntities.items[0].attributes.items[0].value")?.ToString();
+    }
+
+    private void AssertRefused(ExecutionResult result)
+    {
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().NotBeNullOrEmpty(json);
+        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, json);
+        result.Errors!.Select(e => e.Message).Should().OnlyContain(m => !m.Contains("Internal"), json);
+    }
+
+    private void AssertAllowed(ExecutionResult result) =>
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+
+    private static string Serialize(object value) => JsonSerializer.Serialize(value);
+
+    private int LogCount()
+    {
+        lock (_fixture.Logs)
+        {
+            return _fixture.Logs.Count;
+        }
+    }
+
+    private List<string> LogsSince(int start)
+    {
+        lock (_fixture.Logs)
+        {
+            return _fixture.Logs.Skip(start).Select(l => l.Text).ToList();
+        }
+    }
+}

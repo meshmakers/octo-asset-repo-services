@@ -23,10 +23,13 @@ internal abstract class RtMutationBase : ObjectGraphType
     ///     Checks stored queries (AB#8049) and applies the changes; for file system mutations (AB#6171) the engine's data-permission denial becomes
     ///     the GraphQL error code FORBIDDEN without naming entities.
     /// </summary>
-    protected static async Task ApplyChangesAsync(ICkCacheService ckCacheService, ITenantRepository repository,
-        IOctoSession session, List<EntityUpdateInfo<RtEntity>> entityUpdateInfos,
+    protected static async Task ApplyChangesAsync(global::GraphQL.IResolveFieldContext context, ICkCacheService ckCacheService,
+        ITenantRepository repository, IOctoSession session, List<EntityUpdateInfo<RtEntity>> entityUpdateInfos,
         List<AssociationUpdateInfo> associations, OperationResult operationResult, bool fileSystemMutation)
     {
+        // AB#10464: deploy-deciding communication types need CommunicationManagement or TenantManagement (staged).
+        EnsureCommunicationWritesAllowed(context, ckCacheService,
+            CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, associations));
         // AB#8049: a stored query may not filter, sort, select or group by a Hidden attribute (ATTRIBUTE_NOT_QUERYABLE).
         await StoredQueryWriteGuard.EnsureStoredQueriesAllowedAsync(ckCacheService, repository, session,
             entityUpdateInfos);
@@ -45,6 +48,19 @@ internal abstract class RtMutationBase : ObjectGraphType
             await repository.ApplyChangesAsync(session, entityUpdateInfos, associations, operationResult);
             Services.Files.FileSystemService.ThrowIfFailed(operationResult);
         }, "Access denied by data permissions.");
+    }
+
+    /// <summary>
+    ///     AB#10464: runs <see cref="CommunicationWriteRoleGuard" /> for the writes of one mutation with the caller of the
+    ///     GraphQL request; throws <see cref="CommunicationWriteRoleRequiredException" /> in Enforce.
+    /// </summary>
+    internal static void EnsureCommunicationWritesAllowed(global::GraphQL.IResolveFieldContext context,
+        ICkCacheService ckCacheService, IEnumerable<CommunicationWriteTarget> targets)
+    {
+        var userContext = context.UserContext as GraphQlUserContext;
+        CommunicationWriteRoleGuard.EnsureAllowed(context.RequestServices, ckCacheService,
+            userContext?.TenantId ?? string.Empty, userContext?.User, Helpers.GetSecurityContext(context.UserContext),
+            targets);
     }
 
     // isCreate: a ReadOnly attribute may be set once on create, never on update (AB#8047, the engine's
