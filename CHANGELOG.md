@@ -13,8 +13,50 @@
   the call pass, `Enforce` refuses, `Off` disables. The file system baseline resolver passes the mode through. Blueprint
   installs and seeds run as system writes and are not affected. Tests `ImportRtAuthorizationTests`,
   `DefaultWriteRuleWiringTests`.
-
-
+- AB#9775 Fix: the nested query guard keeps its per-navigation decisions per execution, held weakly by the execution
+  object and released with it, so a user context that lives for a whole websocket connection no longer grows them; and
+  executions are told apart by object identity instead of identity hashes, so a hash collision can no longer reuse
+  another operation's decision and drop its log line. Refusals are unchanged (they follow the mode, never the stored
+  decision). The nested guard integration tests page the parents with `first: 1` and assert that every refusal ends in
+  the navigation field, so each nested refusal is proven on its own (the negative `first` case no longer passes through
+  the parent's refusal). Stale comment on the decision scope fixed. Tests
+  `RuntimeQueryNestedNavigationGuardTests` (unit: bound on a long-lived user context, a second execution always logged
+  and refused; integration: `NestedRefusalsOnly`).
+- AB#10285, AB#10433 Fix: a nested connection page with `sortOrder`, `fieldFilter`, a text or attribute search, `ckTypeIds` or
+  aggregations costs the same number of MongoDB commands for a batch of parents as without them, instead of about two
+  per parent. The DataLoader key of the nested navigations used `RtEntityQueryOptions.GetHashCode()`, which hashes the
+  sort and filter lists by reference, so every parent got a batch loader of its own; the key is now a deterministic text
+  of the options' content (`QueryOptionsBatchKey`), which also rules out two different option sets sharing a loader on a
+  hash collision. A value the key cannot write completely (a foreign type) makes the key unique for that call: no
+  batching, never a shared loader. Pages are unchanged. Measured for `associations(...)` and `targets(...)` with
+  `sortOrder` and `fieldFilter`; the typed navigation fields and the other options share the same key, covered by the
+  key's unit tests. This also fixes the data-flows page of Refinery Studio, whose sorted typed navigation
+  `executedPipeline(first: 20, sortOrder: [...])` on every pipeline used a batch loader per pipeline and exhausted the
+  MongoDB connection pool (AB#10433). Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
+  (commands for 2 vs 8 origins, each page of the batch equals the page of that origin alone). Dates in a filter are
+  keyed in the round-trip form, so filters a millisecond apart never share a loader.
+- AB#10286 Fix: an indirect navigation (`associations(…, includeIndirect: true)` of a typed entity,
+  `associations { targets(…, includeIndirect: true) }` of a generic entity) and a top-level `runtime.<CkType>` /
+  `runtime.runtimeEntities` connection that select `totalCount` and/or `pageInfo` without items no longer load every
+  target or entity: the indirect navigations ask the engine for its count-only form (take 0), the top-level connections
+  answer `pageInfo` from the server-side count like `totalCount`, with the `pageInfo` of the item selection for the same
+  paging arguments. `aggregation` and `fieldAggregations` of a typed entity connection (top-level and nested; the generic
+  connections have neither) are computed from the loaded entities, so the unbounded query guard now classifies them like
+  `items`: without `first` they are warned in `Warn` and refused with `ASSET1007` in `Enforce` - a caller-visible
+  contract change once `Enforce` is on, none before. `after` without `first`
+  stays answered by the count path and refused by the item path; `docs/runtime-query-guard.md` names the behaviour per
+  form. Tests `TopLevelCountOnlyPageInfoTests`, `NestedAssociationTakeReachesRepositoryTests` (indirect forms),
+  `RuntimeQueryGuardTests` and `RuntimeQueryNestedNavigationGuardTests` (AB#10286 cases, unit and integration).
+  A selection of `__typename` alone takes the count path as well (it needs no entity and the guard treats it as
+  bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`. The caller inventory found no GraphQL
+  caller that selects an aggregation without `first`. Known gap, documented: the `rows` of a persisted or transient query
+  take the count path for `totalCount` alone; `pageInfo` or `__typename` alone without `first` still loads every row.
+  The key lookup of the entry points (`rtId` / `rtIds`) takes the count-only form too: `totalCount`, `pageInfo` or
+  `__typename` alone asks the repository for take 0 and loads no document, also for more keys than the guard's limit
+  (before, it loaded every listed entity while the guard rated the selection bounded); test
+  `TopLevelCountOnlyPageInfoTests.KeyLookupWithoutItems_ManyKeys_LoadsNoEntity_AndEqualsTheItemSelection`.
+  Merge order: the indirect count-only form needs octo-construction-kit-engine-mongodb e257d58b (take 0 on indirect
+  association targets) released first; an older engine refuses take 0 there.
 - AB#10393 New: counter `octo.graphql.deprecated.calls` (meter `Meshmakers.Octo.GraphQlDeprecation`, Dash0
   `octo_graphql_deprecated_calls_total`): one increment per executed selection of a deprecated GraphQL field or mutation
   (a field with a deprecation reason, `@deprecated` in SDL), labels `field` (`<type>.<field>`, capped at 1000 values),
@@ -34,7 +76,6 @@
   when the model has no type, record, enum or interface (lists the files not read). Models with only enums, records or
   interfaces stay valid; ImportCk refuses with `CK_MODEL_COMPILE_FAILED` before anything is cached or queued. Tests
   `CkModelDraftValidatorTests` (unit) and `CkModelDraftValidationTests` (real compiler). Docs: `docs/ck-model-api.md`.
-
 - AB#10141 Fix: `GET {tenantId}/v1/tenants/all` (octo-cli `GetTenants --all`) returns the `parentTenantId` of every
   tenant from its registry row; before, it was empty for every tenant, also for nested ones. The system
   tenant's `GET tenants` list carries it too (same mapping); a child tenant's `GET tenants` list still leaves it empty. Tests: `TenantsControllerTests.GetAll_*Parent*`. Docs: `docs/api-controllers.md`.

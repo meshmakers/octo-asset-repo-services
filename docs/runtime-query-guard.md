@@ -80,33 +80,69 @@ The metric is the same counter with the same labels; `ck_type` is the navigation
 base type of the association, for generic ones the `ckId` argument when it is a type of the tenant, otherwise `unknown`;
 for `definitions` the type of the parent entity).
 
-Counting the targets of a navigation: a direct navigation connection that selects `totalCount` and/or `pageInfo` and no
+Counting the targets of a navigation: a navigation connection that selects `totalCount` and/or `pageInfo` and no
 `items`, `edges`, `nodes`, `aggregation` or `fieldAggregations` (typed navigation fields, `associations(…)` of a typed
-entity, `associations { targets }` of a generic entity) asks the engine for its count-only form (`take: 0`,
+entity, `associations { targets }` of a generic entity, each also with `includeIndirect: true`) asks the engine for its
+count-only form (`take: 0`,
 `ResolveConnectionContextExtensions.GetAssociationTake`), which returns no target document to the asset repository -
 with or without `first`, so `children { totalCount }`, `children(first: 0) { totalCount }` and
 `children { totalCount pageInfo { hasNextPage } }` cost the same. Its `pageInfo` follows from the total and the paging
 arguments, because the cursors are offsets: `hasNextPage`, `hasPreviousPage`, `startCursor` and `endCursor` are the
 values the item selection reports for the same `first`, `after`, `last` and `before`
-(`ConnectionUtils.ToCountOnlyOctoConnection`). One exception: `after` without `first` is answered here, while the item
-selection refuses it (`PagingNeeded`). On the server the count differs by filter: without a security, id or
+(`ConnectionUtils.ToCountOnlyOctoConnection`). Two exceptions, both kept on purpose: `after` without
+`first` is answered here, while the item selection of a navigation refuses it (`PagingNeeded`, or `ASSET1007` in
+`Enforce` because items without `first` are unbounded) - a selection that loads nothing has nothing to page; and an
+`after` cursor at or past an origin's total answers an empty page here (no cursors, `hasNextPage` and
+`hasPreviousPage` false), while the item selection fails with `INCOMPLETE_SLICE`. For the direct navigations the
+count runs on the server as described next; for an indirect navigation the engine still walks the association graph
+and matches every target with its filters, but reduces each matched target to its `_id` inside the lookup
+(`MultipleOriginIndirectAssociationsRtQuery`, `take: 0`), so no target document is grouped or returned.
+On the server the count of a direct navigation differs by filter: without a security, id or
 field filter on the targets, a
 dense origin (more edges than the engine's threshold) is counted on the edge index alone; with such a filter (a
 restricted data permission or a `fieldFilter`) every edge runs an `_id` probe of its target in the count pipeline, which
 reads the target on the server and keeps only its `_id` (no dense shortcut), so a large filtered association costs one
 target read per edge. With a geospatial filter the engine counts on its item path for one item. Such a selection is
-bounded and never refused. Indirect navigations (`includeIndirect: true`) pass `first` on as before.
+bounded and never refused.
+
+The same holds for the entry points `runtime.<CkType>` and `runtime.runtimeEntities`: `totalCount` and/or
+`pageInfo` without items are answered by the server-side count (`CountRtEntitiesByTypeAsync`), which loads no document,
+with the `pageInfo` of the item selection for the same paging arguments. A key lookup of an entry point (`rtId` /
+`rtIds`, any number of keys) with such a selection - also `__typename` alone - asks the repository for its count-only
+form (take 0): the matching keys are counted on the server and no document is loaded.
+
+Behaviour per form (selection without items and without `first`):
+
+| Form | `totalCount` / `pageInfo` | `aggregation` / `fieldAggregations` |
+|---|---|---|
+| indirect navigation of a typed entity (`associations(…, includeIndirect: true)`) | count-only, loads no target | not in the schema (generic connection) |
+| indirect navigation of a generic entity (`associations { targets(…, includeIndirect: true) }`) | count-only, loads no target | not in the schema (generic connection) |
+| top-level `runtime.<CkType>` (also with `rtId` / `rtIds`) | server-side count, loads no document | without a key lookup unbounded (`NoFirst`): warned in `Warn`, refused with `ASSET1007` in `Enforce`; a key lookup with at most `MaxPageSize` keys (also a single `rtId`) is bounded and never refused; with more keys `TooManyKeys` |
+| top-level `runtime.runtimeEntities` (also with `rtId` / `rtIds`) | server-side count, loads no document | not in the schema (generic connection) |
+| typed navigation field (`children(…)`, direct) | count-only | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
+
+`aggregation` and `fieldAggregations` exist only on the typed entity connections (the generic
+`RtEntityGenericDtoConnection` has neither). They are computed in the asset repository from the loaded entities (the
+engine's `CalculateAggregations`), so they cannot be answered without loading them: without `first` they are classified
+like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The aggregation and grouping aggregation queries of persisted and transient queries are not
+affected (their rows are aggregates).
+
+**Known gap: the `rows` of a persisted or transient query.** Only `totalCount` alone is answered by the server-side
+count there (`CountRtEntitiesGraphByTypeAsync`). A `rows` selection of `pageInfo` (or `__typename`) alone without `first`
+still runs the row query and loads every row, and the guard classifies it as bounded, so it raises no warning and no
+metric. Select `totalCount` alone to count rows, or page them with `first`.
 
 ## Classification
 
-A query is **bounded** when it selects no `items`, `edges` or `nodes` (aliases and fragments included; for example
-`totalCount` only), when it is an aggregation or grouping aggregation query (persisted or transient), when `first` is at most
+A query is **bounded** when it selects no `items`, `edges` or `nodes` and - on an entity connection, top-level or
+nested - no `aggregation` or `fieldAggregations` (aliases and fragments included; for example `totalCount` and/or
+`pageInfo` only), when it is an aggregation or grouping aggregation query (persisted or transient), when `first` is at most
 `MaxPageSize`, or when it is a key lookup (`rtId` / `rtIds`) with at most `MaxPageSize` keys - a key lookup within the limit
 is bounded whatever `first` says, also with `first` above `MaxPageSize` (no `FirstAboveLimit`, no metric).
 
 Every other query is **unbounded** (`reason`):
 
-- `NoFirst`: items selected, no `first`, no key lookup;
+- `NoFirst`: items (or an aggregation of an entity connection) selected, no `first`, no key lookup;
 - `FirstAboveLimit`: `first` above `MaxPageSize`, no key lookup;
 - `TooManyKeys`: a key lookup with more keys than `MaxPageSize` and no `first` within the limit.
 
@@ -155,7 +191,7 @@ the tenant, otherwise `unknown`, so a caller cannot create a series per input; t
 
 ```json
 {
-  "message": "The query on CK type 'Basic.Energy/EdaMessage-1' is unbounded and was refused: it selects items without 'first'. Request at most 1000 items per page with 'first' (and 'after' for the next page), or select only 'totalCount' to count. Error id 3f2c….",
+  "message": "The query on CK type 'Basic.Energy/EdaMessage-1' is unbounded and was refused: it selects items (or an aggregation over them) without 'first'. Request at most 1000 items per page with 'first' (and 'after' for the next page), or select only 'totalCount' to count. Error id 3f2c….",
   "extensions": {
     "code": "ASSET1007",
     "errorId": "3f2c…",
@@ -179,7 +215,11 @@ the ASSET error family until a coded error contract exists; it moves there then.
 ## How to page and count
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
-- Count: select only `totalCount` (no `items`/`edges`).
+- Count: on an entity connection (top-level or nested) select only `totalCount` and/or `pageInfo` (no
+  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`). On the `rows` of a persisted or transient query
+  select `totalCount` alone.
+- Aggregate: an `aggregation` or `fieldAggregations` of an entity connection covers the loaded page; page it with `first`
+  like `items`.
 
 ## Tests
 
@@ -192,4 +232,8 @@ the ASSET error family until a coded error contract exists; it moves there then.
   (one test per abuse case), integration
   `tests/AssetRepositoryServices.IntegrationTests/GraphQL/Queries/RuntimeQueryNestedNavigationGuardTests.cs`
   (`Car.children` to-many, `VehicleReading.parent` to-one, generic targets/definitions, and a test that every
-  connection of entities inside an entity in the real schema is wrapped).
+  connection of entities inside an entity in the real schema is wrapped; indirect count-only forms,
+  aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
+- Count-only forms: `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
+  navigations, `pageInfo` equal to the item selection), `TopLevelCountOnlyPageInfoTests` (top-level `pageInfo` counted on
+  the server, equal to the item selection; key lookups with more keys than the limit take the count-only form); engine-mongodb `IndirectAssociationCountOnlyTests`.

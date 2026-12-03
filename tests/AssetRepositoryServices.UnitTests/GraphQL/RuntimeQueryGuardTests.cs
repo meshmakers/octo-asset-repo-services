@@ -141,6 +141,30 @@ public sealed class RuntimeQueryGuardTests : IDisposable
         RuntimeQueryGuard.GetShape(context, RuntimeQueryEntryPoint.TypedEntities).SelectsItems.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TypedEntities), "aggregation", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TypedEntities), "fieldAggregations", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.GenericEntities), "aggregation", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.NestedTypedNavigation), "aggregation", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.NestedGenericAssociations), "fieldAggregations", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.NestedGenericTargets), "aggregation", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "aggregation", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "fieldAggregations", false)]
+    public void GetShape_AnAggregationOfAnEntityConnectionLoadsTheEntities(string entryPointName,
+        string selectedField, bool expected)
+    {
+        // Aggregation and fieldAggregations of an entity connection are computed from the loaded entities.
+        var entryPoint = Enum.Parse<RuntimeQueryEntryPoint>(entryPointName);
+        var context = Context(entryPoint, first: null, selected: selectedField);
+
+        var shape = RuntimeQueryGuard.GetShape(context, entryPoint);
+
+        shape.SelectsItems.Should().Be(expected);
+        RuntimeQueryGuard.Classify(shape, 1000).Should().Be(expected
+            ? RuntimeQueryBoundReason.NoFirst
+            : RuntimeQueryBoundReason.NoItemsSelected);
+    }
+
     [Fact]
     public void GetShape_CountsTheKeysOfAnEntityLookup()
     {

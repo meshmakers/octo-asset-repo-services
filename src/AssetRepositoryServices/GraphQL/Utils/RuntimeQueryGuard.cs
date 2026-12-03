@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Configuration;
@@ -79,7 +78,10 @@ internal enum RuntimeQueryBoundReason
 }
 
 /// <summary>The facts of one query the classification decides on.</summary>
-/// <param name="SelectsItems">The selection set selects <c>items</c>, <c>edges</c> or <c>nodes</c>.</param>
+/// <param name="SelectsItems">
+///     The selection set selects <c>items</c>, <c>edges</c> or <c>nodes</c> - or, on an entity connection,
+///     <c>aggregation</c> or <c>fieldAggregations</c>, which are computed from the loaded entities.
+/// </param>
 /// <param name="IsAggregation">The query is an aggregation or grouping aggregation query.</param>
 /// <param name="First">The <c>first</c> argument, null when absent.</param>
 /// <param name="KeyCount">The number of keys of a key lookup (<c>rtId</c> + <c>rtIds</c>), null when it is no key lookup.</param>
@@ -152,7 +154,7 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
         {
             RuntimeQueryBoundReason.FirstAboveLimit => $"'first' is above the limit of {maxPageSize}",
             RuntimeQueryBoundReason.TooManyKeys => $"the key lookup carries more than {maxPageSize} keys without 'first'",
-            _ => "it selects items without 'first'"
+            _ => "it selects items (or an aggregation over them) without 'first'"
         };
         var subject = fieldPath == null
             ? $"The query on CK type '{ckTypeId}'"
@@ -184,6 +186,7 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
 internal sealed class RuntimeQueryGuard
 {
     private static readonly string[] ItemFieldNames = ["items", "edges", "nodes"];
+    private static readonly string[] AggregationFieldNames = ["aggregation", "fieldAggregations"];
 
     private readonly IOptionsMonitor<RuntimeQueryGuardOptions> _options;
     private readonly RuntimeQueryGuardMetrics _metrics;
@@ -288,8 +291,8 @@ internal sealed class RuntimeQueryGuard
             or RuntimeQueryEntryPoint.NestedGenericTargets or RuntimeQueryEntryPoint.NestedGenericDefinitions;
 
     // A nested navigation is checked once per parent entity; the decision is taken (logged, counted) once per
-    // response path of the request and repeated for the other parents. In Enforce every parent gets the refusal, with
-    // the same error id, before its load is queued.
+    // execution, mode, response path and facts (CK type, reason, first, keys, limit) and repeated for the other
+    // parents. In Enforce every parent gets the refusal, with the same error id, before its load is queued.
     private void CheckNested(IResolveFieldContext context, RuntimeQueryEntryPoint entryPoint, RuntimeQueryGuardMode mode,
         int maxPageSize)
     {
@@ -314,18 +317,18 @@ internal sealed class RuntimeQueryGuard
         var isFirst = true;
         if (userContext != null)
         {
-            // A user context can outlive one operation (a subscription connection, a batched HTTP request), and one
+            // A user context can outlive one execution (a subscription connection, a batched HTTP request), and one
             // response path can carry several type-specific variants of a navigation (fragments on the members of a
-            // union or interface). So the key holds the operation, the mode and every fact of the decision: a reused
-            // decision is one with exactly these facts, taken in this operation and this mode.
-            var key = string.Join('|', entryPoint, OperationIdentity(context), mode, GetFieldPath(context.ResponsePath),
+            // union or interface). So the decisions are kept per execution (by the identity of the execution
+            // object, never a hash, and released with it, so a long-lived connection does not grow them) and the key
+            // holds the mode and every fact of the decision: a reused decision is one with exactly these facts, taken
+            // in this execution and this mode. The refusal never depends on the store: it follows the mode below.
+            var decisions = userContext.NestedNavigationGuardDecisionsOf(ExecutionScope(context));
+            var key = string.Join('|', entryPoint, mode, GetFieldPath(context.ResponsePath),
                 candidate.CkTypeId, reason, shape.First?.ToString(CultureInfo.InvariantCulture) ?? "-",
                 shape.KeyCount?.ToString(CultureInfo.InvariantCulture) ?? "-", maxPageSize);
-            isFirst = userContext.NestedNavigationGuardDecisions.TryAdd(key, candidate);
-            if (!isFirst)
-            {
-                decision = userContext.NestedNavigationGuardDecisions[key];
-            }
+            decision = decisions.GetOrAdd(key, candidate);
+            isFirst = ReferenceEquals(decision, candidate);
         }
 
         if (isFirst)
@@ -425,10 +428,11 @@ internal sealed class RuntimeQueryGuard
         _ => first
     };
 
-    // The operation being executed: the parsed document and its operation definition are created per execution, so
-    // their identity tells two operations on one user context apart.
-    private static string OperationIdentity(IResolveFieldContext context) =>
-        string.Join(':', RuntimeHelpers.GetHashCode(context.Document), RuntimeHelpers.GetHashCode(context.Operation));
+    // The execution the field belongs to: its execution context is created per execution (a parsed document and its
+    // operation definition may come from a document cache and be shared by executions). Without one (a context built
+    // by hand) the operation definition stands for it.
+    internal static object ExecutionScope(IResolveFieldContext context) =>
+        (object?)context.ExecutionContext ?? (object?)context.Operation ?? context;
 
     // The value of an argument as the executor coerced it (the enum value for an enum argument), null when absent.
     private static object? RawArgument(IResolveFieldContext context, string name) =>
@@ -441,7 +445,14 @@ internal sealed class RuntimeQueryGuard
     internal static RuntimeQueryShape GetShape(IResolveFieldContext context, RuntimeQueryEntryPoint entryPoint)
     {
         // The keys of SubFields are response keys (aliases); the field name is on the AST node. Fragments are merged.
-        var selectsItems = context.SubFields?.Values.Any(f => ItemFieldNames.Contains(f.Field.Name.StringValue)) == true;
+        // On an entity connection (not the rows of a stored or transient query) 'aggregation' and
+        // 'fieldAggregations' are computed in the asset repository from the loaded entities, so they load every
+        // matching entity without 'first' just as 'items' do.
+        var aggregationLoadsEntities = entryPoint is not (RuntimeQueryEntryPoint.PersistedQueryRows
+            or RuntimeQueryEntryPoint.TransientQueryRows);
+        var selectsItems = context.SubFields?.Values.Any(f =>
+            ItemFieldNames.Contains(f.Field.Name.StringValue) ||
+            (aggregationLoadsEntities && AggregationFieldNames.Contains(f.Field.Name.StringValue))) == true;
         var first = EffectivePageSize(context.GetArgument<int?>("first"));
 
         int? keyCount = null;

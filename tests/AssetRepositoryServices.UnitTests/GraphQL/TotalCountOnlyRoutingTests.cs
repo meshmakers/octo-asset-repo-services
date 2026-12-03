@@ -68,10 +68,25 @@ public class TotalCountOnlyRoutingTests
             A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._)).MustNotHaveHappened();
     }
 
+    [Fact]
+    public async Task TypeQuery_PageInfoWithoutItems_CountsAndFetchesNoEntity()
+    {
+        // pageInfo follows from the total and the paging arguments, like totalCount.
+        var options = RtEntityQueryOptions.Create();
+        A.CallTo(() => _repository.CountRtEntitiesByTypeAsync(_session, CkTypeId, options)).Returns(3L);
+
+        var connection = await RuntimeModelQuery.QueryRtEntitiesByTypeAsync(Context<object?>("totalCount", "pageInfo"),
+            _repository, _session, CkTypeId, options, null);
+
+        ((OctoConnection<RtEntityDto>)connection).TotalCount.Should().Be(3);
+        ((OctoConnection<RtEntityDto>)connection).Edges.Should().BeEmpty();
+        A.CallTo(() => _repository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+            A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._)).MustNotHaveHappened();
+    }
+
     [Theory]
     [InlineData("items")]
     [InlineData("edges")]
-    [InlineData("pageInfo")]
     [InlineData("aggregation")]
     public async Task TypeQuery_WithAFieldThatNeedsEntities_RunsTheItemQueryAndNoCount(string field)
     {
