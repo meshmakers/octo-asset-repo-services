@@ -150,7 +150,7 @@ public class ImportRtAuthorizationTests
 
         result.Succeeded.Should().BeTrue();
         var line = capture.Warnings.Should().ContainSingle().Subject;
-        line.Should().Contain("'s'").And.Contain("principal kind").And.Contain("FileViewer").And.Contain("ImportRt")
+        line.Should().Contain("'s'").And.Contain("principal kind Interactive").And.Contain("FileViewer").And.Contain("ImportRt")
             .And.Contain(CommonConstants.DataModelManagementRole).And.Contain(ErrorCode);
     }
 
