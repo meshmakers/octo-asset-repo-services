@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Breaking (in Enforce): writes need a writer role, REST `Models/ImportRt` needs `DataModelManagement` or
+  `TenantManagement` (AB#10093).** The engine's default writer rule judges every GraphQL mutation (typed and generic,
+  association changes, CK methods): a principal without a role of the type's writer set (`TenantManagement`,
+  `Development`, `DataModelManagement`, `CommunicationManagement`; `DashboardManagement` for System.UI, `BotManagement`
+  for System.Bot, `ReportingManagement` for System.Reporting) can no longer create, update or delete entities of types
+  without an enforced data policy and without a `writeAccess` by channel (message 178 in the error details; channel
+  writes stay role-free). `Models/ImportRt` takes the new `ImportRtPolicy`: full-access scope plus one of the two roles,
+  `403` with code `ImportRtRoleRequired` otherwise; the AuditOnly line names the subject, principal kind and the
+  caller's roles. Both follow
+  `DataPermissions:DefaultWriters:Mode` (chart value per cluster): `AuditOnly` (default of this release) logs and lets
+  the call pass, `Enforce` refuses, `Off` disables. The file system baseline resolver passes the mode through. Blueprint
+  installs and seeds run as system writes and are not affected. Tests `ImportRtAuthorizationTests`,
+  `DefaultWriteRuleWiringTests`.
 - AB#10464 Fix: generic GraphQL writes of the System.Communication types that decide what a deploy installs or where
   it goes (`DeployableWorkload` and every derived type - Adapter, Application with its `SecretDefaults`, AdapterPool -,
   `DeploymentSite`, `HelmRepositoryConfiguration`, `ServiceAccountConfiguration`) need `CommunicationManagement` or

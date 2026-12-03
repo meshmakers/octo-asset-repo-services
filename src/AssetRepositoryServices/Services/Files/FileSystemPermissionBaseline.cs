@@ -110,6 +110,9 @@ public sealed class FileSystemBaselineDataPermissionResolver(
 
     /// <inheritdoc />
     public void Invalidate(string tenantId) => inner.Invalidate(tenantId);
+
+    /// <summary>The engine's default writer rule, passed through (otherwise a configured Enforce falls back to AuditOnly).</summary>
+    public RtDefaultWritePolicy? DefaultWritePolicy => inner.DefaultWritePolicy;
 }
 
 /// <summary>

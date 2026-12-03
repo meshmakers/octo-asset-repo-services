@@ -79,6 +79,14 @@ internal static class AssetRepositoryAuthorizationPolicies
         options.AddTenantRolePolicy(AssetRepositoryServiceConstants.DataModelManagementPolicy,
             CommonConstants.DataModelManagementRole, AssetRepositoryServiceConstants.DataModelManagementRequiredCode);
 
+        // REST ImportRt writes entities of any type: DataModelManagement or TenantManagement on top of the full-access
+        // scope (it was scope-only, which every octo_api token passed). The role part follows the mode of the default
+        // writer rule (Off / AuditOnly logs / Enforce refuses); the 403 body carries the code ImportRtRoleRequired. The
+        // host registers the handler with AnyTenantRoleAuthorizationHandler.Register.
+        options.AddPolicy(AssetRepositoryServiceConstants.ImportRtPolicy, policy => policy.AddRequirements(
+            new AnyTenantRoleRequirement([CommonConstants.DataModelManagementRole, CommonConstants.TenantManagementRole],
+                AssetRepositoryServiceConstants.ImportRtRoleRequiredCode, "ImportRt")));
+
         // AB#8709: changing a stream-data archive or its columns over REST needs the tenant role StreamDataAdmin on top of
         // the full-access scope, the same rule as the streamData GraphQL mutations and the Archive CK methods (these
         // endpoints used TenantAssetApiReadWritePolicy, which every octo_api token passed). The 403 body carries the code
