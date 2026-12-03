@@ -217,10 +217,11 @@ internal sealed class RtEntityMutationGeneric : RtMutationBase
                 .Select(dto => new RtEntityId(dto.CkTypeId, dto.RtId))
                 .ToList();
 
-            // AB#10464: deleting a deploy-deciding communication entity needs CommunicationManagement or TenantManagement.
-            EnsureCommunicationWritesAllowed(arg, arg.GetCkCacheService(),
+            // deleting a deploy-deciding communication entity needs CommunicationManagement or TenantManagement.
+            await EnsureCommunicationWritesAllowedAsync(arg, arg.GetCkCacheService(), tenantRepository,
+                sessionAccessor.Session,
                 requested.Select(id => new CommunicationWriteTarget(id.CkTypeId, CommunicationWriteOperation.Delete,
-                    ExactType: false)));
+                    ExactType: false, id.RtId)));
 
             // AB#6171: deleting a file system root or folder deletes everything below it, and file system
             // entries are always erased so their GridFS bytes go with them. The cascade runs in the caller's

@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
+using Meshmakers.Common.Shared;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Infrastructure.Authorization;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,16 +33,18 @@ internal enum CommunicationWriteOperation
 }
 
 /// <summary>
-///     One write the guard judges: the CK type the caller named and whether the write can only hit exactly that type
-///     (a create), or may hit a stored entity of a derived type as well (update, delete, association end).
+///     One write the guard judges: the CK type the caller named, whether the write can only hit exactly that type
+///     (a create), or may hit a stored entity of another type as well (update, delete, association end), and the
+///     addressed entity id of such a write (null for a create).
 /// </summary>
 internal readonly record struct CommunicationWriteTarget(
     RtCkId<CkTypeId> CkTypeId,
     CommunicationWriteOperation Operation,
-    bool ExactType);
+    bool ExactType,
+    OctoObjectId? RtId = null);
 
 /// <summary>
-///     Thrown when a generic write of a deploy-deciding communication type is refused (AB#10464). Mapped to the GraphQL
+///     Thrown when a generic write of a deploy-deciding communication type is refused. Mapped to the GraphQL
 ///     error code <see cref="CommunicationWriteRoleGuard.RoleRequiredErrorCode" />; names the roles, never the caller or
 ///     an entity value.
 /// </summary>
@@ -54,9 +58,9 @@ internal sealed class CommunicationWriteRoleRequiredException(string ckTypeId) :
 }
 
 /// <summary>
-///     AB#10464: the generic GraphQL write paths refuse writes of the System.Communication types that decide what a
+///     the generic GraphQL write paths refuse writes of the System.Communication types that decide what a
 ///     deploy installs or where it goes, unless the caller holds <c>CommunicationManagement</c> or
-///     <c>TenantManagement</c> (the writer set of the communication controller's REST write policy, AB#10096). Staged by
+///     <c>TenantManagement</c> (the writer set of the communication controller's REST write policy). Staged by
 ///     <c>CommunicationWriteAuthorization:Mode</c> (<see cref="CommunicationWriteAuthorizationMode" />).
 /// </summary>
 /// <remarks>
@@ -70,14 +74,23 @@ internal sealed class CommunicationWriteRoleRequiredException(string ckTypeId) :
 ///     <para>
 ///         Guarded is a type that is, or derives from, a type in <see cref="GuardedTypes" />; for writes that are not
 ///         exact (update, delete, association ends) also a type with such a derived type, because a write naming a base
-///         type can hit a stored entity of a derived type (the engine's rule for <c>writeAccess</c>, AB#8574). An
+///         type can hit a stored entity of a derived type (the engine's rule for <c>writeAccess</c>). An
 ///         association change is judged at both ends.
+///     </para>
+///     <para>
+///         <b>The stored type, not only the named one.</b> The engine addresses an update, delete or association end by
+///         its id in the collection of the named type's collection root, whatever type the caller names; types share a
+///         collection (Application, Adapter, AdapterPool and DeploymentSite with Pipeline and PipelineTrigger; the
+///         configuration types with HelmRepositoryConfiguration and ServiceAccountConfiguration). So for a caller
+///         without a writer role every such write whose named type is not guarded reads the stored entities by id in
+///         that collection and judges their stored type. A read that fails is a refusal (fail closed); an id that is not
+///         stored is not judged (the engine answers it as missing).
 ///     </para>
 ///     <para>
 ///         What it does not judge: system sessions and in-process callers without a principal (blueprint seeds, the
 ///         communication controller, operator and platform services write through the engine, not through this API),
-///         the CK methods (their own role lists), <c>ImportRt</c> (the engine's default writer rule, AB#10093; follow-up
-///         AB#10487 moves this guard into that rule). The scope gate (<c>GraphQl:EnforceMutationScope</c>) is
+///         the CK methods (their own role lists), <c>ImportRt</c> (the engine's default writer rule; a follow-up 
+///         moves this guard into that rule). The scope gate (<c>GraphQl:EnforceMutationScope</c>) is
 ///         independent: it decides whether the token may mutate at all, this guard decides which roles may write these
 ///         types.
 ///     </para>
@@ -114,7 +127,7 @@ internal static class CommunicationWriteRoleGuard
     ///         (an issuer set by an attacker would receive the client secret).</item>
     ///     </list>
     ///     Pipeline configuration types (MQTT, SFTP, SAP, ...) and runtime state types (pipeline executions,
-    ///     statistics, triggers) are not listed: they decide no deploy; the default writer rule (AB#10093) covers them.
+    ///     statistics, triggers) are not listed: they decide no deploy; the default writer rule covers them.
     /// </remarks>
     public static readonly IReadOnlyList<RtCkId<CkTypeId>> GuardedTypes =
     [
@@ -133,13 +146,21 @@ internal static class CommunicationWriteRoleGuard
     ///     mode is Enforce and the caller lacks a writer role for a guarded type. Reads mode and logger from
     ///     <paramref name="services" /> (the request services of the GraphQL execution; may be null in test hosts).
     /// </summary>
-    internal static void EnsureAllowed(IServiceProvider? services, ICkCacheService ckCacheService, string tenantId,
-        ClaimsPrincipal? user, RtSecurityContext securityContext, IEnumerable<CommunicationWriteTarget> targets)
+    internal static async Task EnsureAllowedAsync(IServiceProvider? services, ICkCacheService ckCacheService,
+        IStoredEntityReader? storedEntities, string tenantId, ClaimsPrincipal? user, RtSecurityContext securityContext,
+        IEnumerable<CommunicationWriteTarget> targets)
     {
         var logger = services?.GetService<ILoggerFactory>()?.CreateLogger(typeof(CommunicationWriteRoleGuard)) ??
                      NullLogger.Instance;
         var mode = ResolveMode(services?.GetService<IConfiguration>()?[ModeConfigurationKey], logger);
-        var refused = FindRefused(ckCacheService, tenantId, user, securityContext, targets);
+        var targetList = targets.ToList();
+        var refused = FindRefused(ckCacheService, tenantId, user, securityContext, targetList);
+        if (refused == null && NeedsJudgement(user, securityContext))
+        {
+            refused = await FindRefusedByStoredTypeAsync(ckCacheService, storedEntities, tenantId, targetList, logger)
+                .ConfigureAwait(false);
+        }
+
         if (refused == null)
         {
             return;
@@ -169,7 +190,7 @@ internal static class CommunicationWriteRoleGuard
         }
 
         logger.LogWarning(
-            "Invalid {Key} value (expected LogOnly or Enforce); generic writes of deploy-deciding communication types use Enforce (AB#10464)",
+            "Invalid {Key} value (expected LogOnly or Enforce); generic writes of deploy-deciding communication types use Enforce",
             ModeConfigurationKey);
         return CommunicationWriteAuthorizationMode.Enforce;
     }
@@ -181,7 +202,7 @@ internal static class CommunicationWriteRoleGuard
     internal static CommunicationWriteTarget? FindRefused(ICkCacheService ckCacheService, string tenantId,
         ClaimsPrincipal? user, RtSecurityContext securityContext, IEnumerable<CommunicationWriteTarget> targets)
     {
-        if (securityContext.IsSystem || user == null || HasWriterRole(user))
+        if (!NeedsJudgement(user, securityContext))
         {
             return null;
         }
@@ -199,6 +220,60 @@ internal static class CommunicationWriteRoleGuard
             if (guarded)
             {
                 return target;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>System contexts, callers without a principal and holders of a writer role are never judged.</summary>
+    private static bool NeedsJudgement(ClaimsPrincipal? user, RtSecurityContext securityContext) =>
+        !securityContext.IsSystem && user != null && !HasWriterRole(user);
+
+    /// <summary>
+    ///     The first update, delete or association end whose named type is not guarded but whose addressed entity is
+    ///     stored as a guarded type, or null. Reads the stored entities by id in the named type's collection, one read
+    ///     per named type. A failed read refuses the first target of that type (fail closed).
+    /// </summary>
+    internal static async Task<CommunicationWriteTarget?> FindRefusedByStoredTypeAsync(ICkCacheService ckCacheService,
+        IStoredEntityReader? storedEntities, string tenantId, IReadOnlyList<CommunicationWriteTarget> targets,
+        ILogger logger)
+    {
+        var byNamedType = targets
+            .Where(t => !t.ExactType && t.RtId != null && !IsGuarded(ckCacheService, tenantId, t.CkTypeId, false))
+            .GroupBy(t => t.CkTypeId)
+            .ToList();
+        foreach (var group in byNamedType)
+        {
+            var rtIds = group.Select(t => t.RtId!.Value).Distinct().ToList();
+            IReadOnlyList<RtEntity> stored;
+            try
+            {
+                if (storedEntities == null)
+                {
+                    throw new InvalidOperationException("no reader for stored entities");
+                }
+
+                stored = await storedEntities.ReadAsync(group.Key, rtIds).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                logger.LogWarning(e,
+                    "Could not read the stored type of a generic write of '{CkTypeId}'; judged as a write of a guarded type (fail closed)",
+                    group.Key.FullName);
+                return group.First();
+            }
+
+            foreach (var entity in stored)
+            {
+                var storedType = entity.CkTypeId;
+                if (storedType == null || !SelfOrBaseListed(ckCacheService, tenantId, storedType))
+                {
+                    continue;
+                }
+
+                var target = group.First(t => t.RtId == entity.RtId);
+                return target with { CkTypeId = storedType, ExactType = true };
             }
         }
 
@@ -269,22 +344,24 @@ internal static class CommunicationWriteRoleGuard
     {
         foreach (var info in entityUpdateInfos)
         {
+            var rtId = info.RtId ?? info.RtEntity?.RtId;
             yield return info.ModOption switch
             {
                 EntityModOptions.Insert => new CommunicationWriteTarget(info.CkTypeId,
                     CommunicationWriteOperation.Create, ExactType: true),
                 EntityModOptions.Delete => new CommunicationWriteTarget(info.CkTypeId,
-                    CommunicationWriteOperation.Delete, ExactType: false),
-                _ => new CommunicationWriteTarget(info.CkTypeId, CommunicationWriteOperation.Update, ExactType: false)
+                    CommunicationWriteOperation.Delete, ExactType: false, rtId),
+                _ => new CommunicationWriteTarget(info.CkTypeId, CommunicationWriteOperation.Update, ExactType: false,
+                    rtId)
             };
         }
 
         foreach (var association in associations)
         {
             yield return new CommunicationWriteTarget(association.Origin.CkTypeId,
-                CommunicationWriteOperation.Association, ExactType: false);
+                CommunicationWriteOperation.Association, ExactType: false, association.Origin.RtId);
             yield return new CommunicationWriteTarget(association.Target.CkTypeId,
-                CommunicationWriteOperation.Association, ExactType: false);
+                CommunicationWriteOperation.Association, ExactType: false, association.Target.RtId);
         }
     }
 
@@ -310,7 +387,7 @@ internal static class CommunicationWriteRoleGuard
             CommunicationWriteGuardMetrics.Record(CommunicationWriteGuardMetrics.OutcomeDenied, operation,
                 principalKind);
             logger.LogWarning(
-                "Refused a generic {Operation} of '{CkTypeId}' in tenant {TenantId} without a writer role: subject {Subject} / client {ClientId}, required any of [{RequiredRoles}] (AB#10464)",
+                "Refused a generic {Operation} of '{CkTypeId}' in tenant {TenantId} without a writer role: subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]",
                 operation, ckTypeId, tenantId, subject, clientId, string.Join(",", WriterRoles));
             return;
         }
@@ -324,7 +401,7 @@ internal static class CommunicationWriteRoleGuard
 
         // LogOnly: this line is the caller inventory a cluster is switched to Enforce from.
         logger.LogWarning(
-            "Generic {Operation} of '{CkTypeId}' in tenant {TenantId} without a writer role would be refused when {Key} is Enforce: subject {Subject} / client {ClientId}, required any of [{RequiredRoles}] (AB#10464)",
+            "Generic {Operation} of '{CkTypeId}' in tenant {TenantId} without a writer role would be refused when {Key} is Enforce: subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]",
             operation, ckTypeId, tenantId, ModeConfigurationKey, subject, clientId, string.Join(",", WriterRoles));
     }
 
@@ -344,4 +421,22 @@ internal static class CommunicationWriteRoleGuard
         LastLogged[key] = now;
         return true;
     }
+}
+
+/// <summary>
+///     Reads stored entities by id in the collection of a named type, raw (no data policy, no type filter), so the guard
+///     sees the type an entity is stored as.
+/// </summary>
+internal interface IStoredEntityReader
+{
+    Task<IReadOnlyList<RtEntity>> ReadAsync(RtCkId<CkTypeId> namedCkTypeId, IReadOnlyCollection<OctoObjectId> rtIds);
+}
+
+/// <summary>The reader over the tenant repository in the caller's session.</summary>
+internal sealed class RepositoryStoredEntityReader(IRuntimeRepository repository, IOctoSession session)
+    : IStoredEntityReader
+{
+    public Task<IReadOnlyList<RtEntity>> ReadAsync(RtCkId<CkTypeId> namedCkTypeId,
+        IReadOnlyCollection<OctoObjectId> rtIds) =>
+        repository.GetRawRtEntitiesByRtIdAsync(session, namedCkTypeId, rtIds);
 }

@@ -6,7 +6,8 @@
   it goes (`DeployableWorkload` and every derived type - Adapter, Application with its `SecretDefaults`, AdapterPool -,
   `DeploymentSite`, `HelmRepositoryConfiguration`, `ServiceAccountConfiguration`) need `CommunicationManagement` or
   `TenantManagement`: create, update, delete and association edges at either end, on the generic, typed and query-row
-  mutations. A role-less `octo_api` client could rewrite a workload's chart, repository, values, cluster-secret flag or
+  mutations; an update, delete or edge end is also judged on the type the addressed entity is stored as (types share
+  a collection, so naming an unguarded sibling type does not bypass it; a failed read refuses). A role-less `octo_api` client could rewrite a workload's chart, repository, values, cluster-secret flag or
   secret defaults, or an adapter's service-account issuer, around the role gate of the CK methods. Staged by
   `CommunicationWriteAuthorization:Mode` (same key as the communication controller): `LogOnly` (default) logs the
   caller, `Enforce` refuses with `CommunicationManagementRequired`; an invalid value means Enforce. Metric

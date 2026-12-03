@@ -3,7 +3,7 @@ using System.Diagnostics.Metrics;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
 
 /// <summary>
-///     OpenTelemetry counter of the communication write guard (AB#10464, <c>GraphQL/Utils/CommunicationWriteRoleGuard</c>):
+///     OpenTelemetry counter of the communication write guard (<c>GraphQL/Utils/CommunicationWriteRoleGuard</c>):
 ///     one count per generic GraphQL mutation that writes a deploy-deciding System.Communication type without
 ///     <c>CommunicationManagement</c> or <c>TenantManagement</c>.
 ///     <para>
@@ -31,7 +31,7 @@ internal static class CommunicationWriteGuardMetrics
         DecisionsMetricName,
         unit: "{decision}",
         description:
-        "Generic GraphQL writes of deploy-deciding System.Communication types by callers without CommunicationManagement or TenantManagement (AB#10464).");
+        "Generic GraphQL writes of deploy-deciding System.Communication types by callers without CommunicationManagement or TenantManagement.");
 
     /// <summary>Counts one decision.</summary>
     public static void Record(string outcome, string operation, string principalKind) =>

@@ -1,4 +1,4 @@
-# Communication write guard (AB#10464)
+# Communication write guard
 
 The generic GraphQL write paths refuse writes of the `System.Communication` types that decide **what a deploy installs or
 where it goes**, unless the caller holds `CommunicationManagement` or `TenantManagement` in the tenant. Source:
@@ -14,7 +14,7 @@ type, and creates or deletes no guarded entity, through:
 - the query-row `create` / `update` / `delete` of a persisted query.
 
 The CK methods keep their own role lists (`DeployableWorkload.SetChartVersion-1` / `Deploy-1` accept `WorkloadDeployment`
-as well, AB#9894); the guard does not change them. A `WorkloadDeployment`-only client (the CD client) therefore deploys
+as well); the guard does not change them. A `WorkloadDeployment`-only client (the CD client) therefore deploys
 through the methods and gets no generic write.
 
 ## Guarded types
@@ -26,9 +26,15 @@ through the methods and gets no generic write.
 | `HelmRepositoryConfiguration` | repository URL and credentials the chart is pulled with |
 | `ServiceAccountConfiguration` | client id, secret and issuer projected into an adapter's deploy (`DeploymentSiteService.AppendPipelineServiceAccountOverridesAsync` in the communication controller): an issuer set by an attacker would receive the client secret |
 
-A write is judged on the type the caller names: a create on exactly that type, an update, a delete and each end of an
-association edge also on the types derived from it, because a write that names a base type can hit a stored entity of a
-derived type (same rule as the engine's `writeAccess`). Pipeline configuration types (MQTT, SFTP, SAP, ...) and runtime
+A create is judged on exactly the type it names. An update, a delete and each end of an association edge are judged on
+the named type and the types derived from it (a write that names a base type can hit a stored entity of a derived type),
+**and on the type the addressed entity is stored as**: the engine writes by id in the collection of the named type's
+collection root, whatever type the caller names, and types share collections (`DeployableEntity` holds Application,
+Adapter, AdapterPool and DeploymentSite together with Pipeline and PipelineTrigger; `System/Configuration` holds
+HelmRepositoryConfiguration and ServiceAccountConfiguration together with the other configuration types). So for a
+caller without a writer role, every such write whose named type is not guarded reads the addressed entities by id in
+that collection (one read per named type) and is refused when one is stored as a guarded type. A read that fails is a
+refusal (fail closed); an id that is not stored is left to the engine, which answers it as missing. Pipeline configuration types (MQTT, SFTP, SAP, ...) and runtime
 state types (pipeline executions, statistics, triggers, lent pools) are not listed: they decide no deploy. The integration
 test `EveryTypeWithDeployDecidingFields_IsGuarded` fails when a new type with chart, values, repository or issuer fields
 is not covered.
@@ -42,13 +48,13 @@ controller, the operator and platform services write through the engine, not thr
 |---|---|---|
 | `CommunicationWriteAuthorization:Mode` | `OCTO_COMMUNICATIONWRITEAUTHORIZATION__MODE` | `LogOnly` (**default**, also when unset), `Enforce`; any other value means `Enforce` with a warning (fail closed) |
 
-It is the same key as the communication controller's REST write policy (AB#10096), so one setting per cluster arms both
+It is the same key as the communication controller's REST write policy , so one setting per cluster arms both
 services; each service reads its own configuration. The value is read on every write, a change needs no restart.
 
 - **LogOnly**: the write goes ahead. One warning per caller, type and operation every 10 minutes: `Generic update of
   'System.Communication/Application' in tenant <t> without a writer role would be refused when
   CommunicationWriteAuthorization:Mode is Enforce: subject <sub> / client <client_id>, required any of
-  [CommunicationManagement,TenantManagement] (AB#10464)`. This line is the caller inventory a cluster is switched from.
+  [CommunicationManagement,TenantManagement]`. This line is the caller inventory a cluster is switched from.
 - **Enforce**: nothing of the mutation is written. GraphQL error with `extensions.code` = `CommunicationManagementRequired`
   (the same code as the communication controller's REST 403) and a message that names the type and the roles, never the
   caller or a value.
@@ -64,25 +70,24 @@ only. Labels: `outcome` (`would_deny`, `denied`), `operation` (`create`, `update
 | Gate | Decides | Key |
 |---|---|---|
 | Scope gate (`MutationScopeListener`, [mutation-scope-enforce-plan.md](mutation-scope-enforce-plan.md)) | whether a token may mutate at all (`octo_api`) | `GraphQl:EnforceMutationScope` |
-| Engine default writer rule (AB#10093, engine `docs/data-permissions.md`) | the broad floor: a type without an enforced data policy is written only by `TenantManagement`, `Development`, `DataModelManagement`, `CommunicationManagement` (plus model roles); also on `ImportRt`, MCP and adapter writes | `DataPermissions:DefaultWriters:Mode` |
-| Engine `writeAccess` (AB#8574, [principal-kind.md](principal-kind.md)) | which principal kinds may write `DeployableWorkload` and `HelmRepositoryConfiguration` (pipeline sessions are refused) | CK model |
+| Engine default writer rule (engine `docs/data-permissions.md`) | the broad floor: a type without an enforced data policy is written only by `TenantManagement`, `Development`, `DataModelManagement`, `CommunicationManagement` (plus model roles); also on `ImportRt`, MCP and adapter writes | `DataPermissions:DefaultWriters:Mode` |
+| Engine `writeAccess` ([principal-kind.md](principal-kind.md)) | which principal kinds may write `DeployableWorkload` and `HelmRepositoryConfiguration` (pipeline sessions are refused) | CK model |
 | **This guard** | the narrow rule for the deploy-deciding types: only `CommunicationManagement` or `TenantManagement` | `CommunicationWriteAuthorization:Mode` |
 
 All of them must pass. While the scope gate is log-first, the guard still judges every authenticated caller by its roles.
 Arm a cluster in this order: the scope gate, then this guard and the communication controller's write policy together,
 after the LogOnly inventory shows no legitimate caller without a writer role.
 
-## Legitimate generic writers (checked 2026-12-03)
+## Legitimate generic writers
 
 | Writer | Path | Role it needs under Enforce |
 |---|---|---|
 | Refinery Studio, Integration section | typed/generic GraphQL | `CommunicationManagement` (or `TenantManagement`) |
 | octo-cli `SetWorkloadResources`, MCP `WorkloadResourcesAccess` | typed `systemCommunicationAdapters/Applications.update` (sizing) | `CommunicationManagement`; without it the caller gets `CommunicationManagementRequired`, not a 500 |
-| CD `ensure-ec-captcha-default.sh` (octo-mesh-deployment) | generic update of `Application.secretDefaults` with the `ci-deploy-<cluster>` client | `CommunicationManagement`: the client's own role or step is decided in AB#10048, before Enforce |
+| Deployment scripts that write `Application.secretDefaults` generically | generic update with their client | `CommunicationManagement` |
 | Pipeline service accounts (mesh adapter `ApplyChanges` on these types) | GraphQL with the account's token | hold `CommunicationManagement` by provisioning |
 
-## Known residuals
+## Not covered
 
-- `ImportRt` is judged by the engine's default writer rule only (AB#10093: the endpoint needs `DataModelManagement` or
-  `TenantManagement`), so a `DataModelManagement` holder can still import workloads. The follow-up AB#10487 moves this
-  guard into the engine as a per-model writer set, one rule for every path.
+- `ImportRt` is judged by the engine's default writer rule only (the endpoint needs `DataModelManagement` or
+  `TenantManagement`), so this guard does not apply to imports.

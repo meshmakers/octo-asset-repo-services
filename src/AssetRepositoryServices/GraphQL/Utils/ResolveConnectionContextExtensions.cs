@@ -186,7 +186,7 @@ internal static class ResolveConnectionContextExtensions
         }
         else if (exception is CommunicationWriteRoleRequiredException communicationWriteRoleRequired)
         {
-            // AB#10464: the stable code of the communication write guard (Enforce mode); the same code as the
+            // the stable code of the communication write guard (Enforce mode); the same code as the
             // communication controller's REST 403.
             context.Errors.Add(new ExecutionError(communicationWriteRoleRequired.Message, communicationWriteRoleRequired)
                 { Code = CommunicationWriteRoleGuard.RoleRequiredErrorCode });

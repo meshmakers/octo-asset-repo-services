@@ -28,7 +28,7 @@ public sealed class SnapshotCkModel(ICkYamlSerializer ckYamlSerializer, string m
 }
 
 /// <summary>
-///     AB#10464: the GraphQL host of <see cref="MethodGatewayGraphQlTestFixture" /> (real schema, MongoDB, log capture) with
+///     the GraphQL host of <see cref="MethodGatewayGraphQlTestFixture" /> (real schema, MongoDB, log capture) with
 ///     the real <c>System.Communication</c> model (snapshot 4.26.0 and its dependency <c>System.Bot</c> 3.9.0) and a
 ///     configuration whose <c>CommunicationWriteAuthorization:Mode</c> a test sets (<see cref="SetMode" />). Tests of the
 ///     collection run one after the other.

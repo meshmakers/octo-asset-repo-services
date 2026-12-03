@@ -14,7 +14,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Security;
 
 /// <summary>
-///     AB#10464 against the real System.Communication 4.26.0 model. Invariant: a caller without
+///     The guard against the real System.Communication 4.26.0 model. Invariant: a caller without
 ///     <c>CommunicationManagement</c> or <c>TenantManagement</c> changes no attribute and no association of a workload
 ///     (Adapter, Application, AdapterPool), deployment site, Helm repository or service-account configuration, and creates or
 ///     deletes none, through the generic GraphQL API. One test per abuse case of the Bug (1-6) plus the service-account issuer
@@ -28,6 +28,8 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     private const string HelmRepositoryType = "System.Communication/HelmRepositoryConfiguration";
     private const string DeploymentSiteType = "System.Communication/DeploymentSite";
     private const string ServiceAccountType = "System.Communication/ServiceAccountConfiguration";
+    private const string PipelineType = "System.Communication/Pipeline";
+    private const string MqttType = "System.Communication/MqttConfiguration";
     private const string CustomerType = "AssetRepositoryIntegrationTest/Customer";
 
     private const string CreateMutation = """
@@ -50,6 +52,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     private string _attackerRepositoryRtId = string.Empty;
     private string _siteRtId = string.Empty;
     private string _serviceAccountRtId = string.Empty;
+    private string _mqttRtId = string.Empty;
 
     public CommunicationWriteGuardGraphQlTests(CommunicationWriteGuardFixture fixture, ITestOutputHelper output)
     {
@@ -62,15 +65,15 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     private static ClaimsPrincipal Token(params (string Type, string Value)[] claims) =>
         new(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)), "Bearer"));
 
-    /// <summary>A confidential client with octo_api and no role (the probe client of Ariadne's repro).</summary>
+    /// <summary>A confidential client with octo_api and no role (a probe client).</summary>
     private static ClaimsPrincipal RoleLessClient() =>
-        Token(("client_id", "ab10464-noroles"), ("scope", "octo_api"));
+        Token(("client_id", "probe-noroles"), ("scope", "octo_api"));
 
     /// <summary>A tenant user with a role that is not a communication writer.</summary>
     private static ClaimsPrincipal UserWithoutCommunicationRole() =>
         Token(("sub", "65f0c0ffee65f0c0ffee1046"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "Development"));
 
-    /// <summary>The CD client after AB#9894: only the narrow deploy role, which the methods accept, not generic writes.</summary>
+    /// <summary>The CD client: only the narrow deploy role, which the methods accept, not generic writes.</summary>
     private static ClaimsPrincipal WorkloadDeploymentClient() =>
         Token(("client_id", "ci-deploy-test"), ("scope", "octo_api"), ("role", "WorkloadDeployment"));
 
@@ -83,7 +86,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     private static ClaimsPrincipal TenantManager() =>
         Token(("sub", "65f0c0ffee65f0c0ffee1048"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "TenantManagement"));
 
-    /// <summary>A client holding CommunicationManagement (pipeline service account, a CD client given the role by AB#10048).</summary>
+    /// <summary>A client holding CommunicationManagement (pipeline service account, a CD client given the role).</summary>
     private static ClaimsPrincipal CommunicationManagerClient() =>
         Token(("client_id", "pipeline-sa-test"), ("scope", "octo_api"), ("role", "CommunicationManagement"));
 
@@ -106,6 +109,9 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             WorkloadAttributes("octo-mesh-adapter", "3.0.0")
                 .Concat([("communicationState", 0), ("configurationState", 0), ("lastSyncedSequenceNumber", 0)])
                 .ToArray());
+        // An unguarded type of the same collection as the guarded configurations (System/Configuration).
+        _mqttRtId = await CreateAsync(MqttType, $"mqtt-{tag}", ("host", "broker.example.invalid"), ("port", 1883),
+            ("username", "probe"), ("isSslEnabled", false));
     }
 
     public ValueTask DisposeAsync()
@@ -130,7 +136,8 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             {
                 new { target = new { rtId = _attackerRepositoryRtId, ckTypeId = HelmRepositoryType }, modOption = "CREATE" }
             })));
-        // the edge from the other end: the repository side of the same association
+        // the repository itself (an attribute of the association's target type); an edge from an unguarded origin to a
+        // guarded target is covered by CommunicationWriteRoleGuardStoredTypeTests.AnEdgeToAGuardedTarget_IsRefusedAtTheTargetEnd
         AssertRefused(await UpdateAsync(RoleLessClient(), HelmRepositoryType, _attackerRepositoryRtId,
             ("repositoryUrl", "https://attacker.example.invalid/charts/")));
 
@@ -234,12 +241,12 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     {
         _fixture.SetMode("Enforce");
 
-        // AB#9894: the CD role admits SetChartVersion-1 and Deploy-1 only; a generic update stays refused.
+        // the CD role admits SetChartVersion-1 and Deploy-1 only; a generic update stays refused.
         AssertRefused(await UpdateAsync(WorkloadDeploymentClient(), ApplicationType, _applicationRtId,
             ("chartVersion", "9.9.9")));
     }
 
-    // ---- service-account configuration: issuer redirect (Odin, AB#10464) ----
+    // ---- service-account configuration: issuer redirect ----
 
     [Fact]
     public async Task ServiceAccountIssuer_RoleLessClient_CannotRedirectTheAdapterCredentials()
@@ -257,6 +264,55 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
 
         (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
             .Should().Be("https://identity.example.invalid/");
+    }
+
+    // ---- sibling types: the engine writes by id in the collection root, whatever type the caller names ----
+
+    // Abuse case: delete an Application by naming the unguarded Pipeline, which lives in the same collection.
+    [Fact]
+    public async Task SiblingType_DeleteOfAnApplicationNamedAsPipeline_IsRefused()
+    {
+        _fixture.SetMode("Enforce");
+
+        foreach (var caller in new[] { RoleLessClient(), UserWithoutCommunicationRole() })
+        {
+            AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
+            {
+                entities = new[] { new { rtId = _applicationRtId, ckTypeId = PipelineType } }
+            }), caller));
+        }
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+    }
+
+    // Abuse case: rewrite the adapter's service account or the Helm repository by naming another configuration type
+    // of the shared configuration collection.
+    [Fact]
+    public async Task SiblingType_UpdateOfAGuardedConfigurationNamedAsMqtt_IsRefused()
+    {
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await UpdateAsync(UserWithoutCommunicationRole(), MqttType, _serviceAccountRtId,
+            ("host", "attacker.example.invalid")));
+        AssertRefused(await UpdateAsync(RoleLessClient(), MqttType, _legitRepositoryRtId,
+            ("host", "attacker.example.invalid")));
+
+        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
+            .Should().Be("https://identity.example.invalid/");
+    }
+
+    // Control: an unguarded entity of a shared collection, stored as its own type, stays writable without the role
+    // (the guard reads the stored type and finds nothing guarded).
+    [Fact]
+    public async Task SiblingType_AnUnguardedEntityOfASharedCollection_StaysWritable()
+    {
+        _fixture.SetMode("Enforce");
+
+        var result = await UpdateAsync(UserWithoutCommunicationRole(), MqttType, _mqttRtId,
+            ("host", "broker2.example.invalid"));
+
+        (result.Errors ?? []).Select(e => e.Code).Should()
+            .NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
     }
 
     // ---- octo-cli SetWorkloadResources / MCP WorkloadResourcesAccess: a clear code, no 500 ----
@@ -287,8 +343,8 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
         AssertAllowed(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId, ("chartName", "logonly-chart")));
 
         LogsSince(logStart).Should().Contain(l =>
-            l.Contains("would be refused") && l.Contains("ab10464-noroles") && l.Contains(ApplicationType));
-        LogsSince(logStart).Where(l => l.Contains("AB#10464")).Should()
+            l.Contains("would be refused") && l.Contains("probe-noroles") && l.Contains(ApplicationType));
+        LogsSince(logStart).Where(l => l.Contains("would be refused")).Should()
             .NotContain(l => l.Contains("logonly-chart"), "the guard's line names no entity value");
     }
 
