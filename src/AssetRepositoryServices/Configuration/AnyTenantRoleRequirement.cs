@@ -81,12 +81,17 @@ internal sealed class AnyTenantRoleAuthorizationHandler(
                 context.Succeed(requirement);
                 break;
             case RtDefaultWriteMode.AuditOnly:
+            {
+                // Same caller fields as the engine's survey line: subject, principal kind and the roles the caller holds
+                // (read like every other surface of this service, GraphQL.Helpers.GetSecurityContext); never a token.
+                var caller = Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Helpers.GetSecurityContext(context.User);
                 logger.LogWarning(
-                    "Default writer rule (AuditOnly, not blocked): subject '{SubjectId}' called {Operation} without one of the roles [{Roles}]; Enforce would answer 403 {ErrorCode}",
-                    context.User.FindFirst("sub")?.Value ?? context.User.FindFirst("client_id")?.Value ?? "<unknown>",
+                    "Default writer rule (AuditOnly, not blocked): subject '{SubjectId}' (principal kind {PrincipalKind}, roles [{CallerRoles}]) called {Operation} without one of the roles [{Roles}]; Enforce would answer 403 {ErrorCode}",
+                    caller.SubjectId ?? "<unknown>", caller.PrincipalKind, string.Join(", ", caller.Roles),
                     requirement.Operation, string.Join(", ", requirement.RoleNames), requirement.ErrorCode);
                 context.Succeed(requirement);
                 break;
+            }
             default:
                 // Enforce - and any value outside the enum (e.g. a numeric environment variable set outside the chart):
                 // an unknown mode fails closed, it never turns the role check off.

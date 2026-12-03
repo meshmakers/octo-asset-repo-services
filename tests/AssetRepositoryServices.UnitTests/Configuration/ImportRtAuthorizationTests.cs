@@ -133,6 +133,90 @@ public class ImportRtAuthorizationTests
         (await Allows(Caller(CommonConstants.OctoApiFullAccess), mode)).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task RoleLessClient_InAuditOnly_IsLoggedWithSubjectKindAndRoles()
+    {
+        // The AuditOnly survey before Enforce: every ImportRt call Enforce would refuse is one warning line with the
+        // caller's subject, principal kind and roles (acceptance criterion 3), never a token.
+        var capture = new CapturingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(capture));
+        AddPolicies(services, RtDefaultWriteMode.AuditOnly);
+        await using var provider = services.BuildServiceProvider();
+        var user = Caller(CommonConstants.OctoApiFullAccess, "FileViewer");
+
+        var result = await provider.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(user, AssetRepositoryServiceConstants.ImportRtPolicy);
+
+        result.Succeeded.Should().BeTrue();
+        var line = capture.Warnings.Should().ContainSingle().Subject;
+        line.Should().Contain("'s'").And.Contain("principal kind").And.Contain("FileViewer").And.Contain("ImportRt")
+            .And.Contain(CommonConstants.DataModelManagementRole).And.Contain(ErrorCode);
+    }
+
+    [Fact]
+    public async Task CallerWithTheRole_InAuditOnly_IsNotLogged()
+    {
+        var capture = new CapturingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(capture));
+        AddPolicies(services, RtDefaultWriteMode.AuditOnly);
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IAuthorizationService>().AuthorizeAsync(
+            Caller(CommonConstants.OctoApiFullAccess, CommonConstants.TenantManagementRole),
+            AssetRepositoryServiceConstants.ImportRtPolicy);
+
+        result.Succeeded.Should().BeTrue();
+        capture.Warnings.Should().BeEmpty();
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        private readonly List<string> _warnings = [];
+
+        public IReadOnlyList<string> Warnings
+        {
+            get
+            {
+                lock (_warnings)
+                {
+                    return _warnings.ToList();
+                }
+            }
+        }
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(AnyTenantRoleAuthorizationHandler).FullName ? new Logger(this) : NullLogger;
+
+        public void Dispose()
+        {
+        }
+
+        private static readonly ILogger NullLogger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        private sealed class Logger(CapturingLoggerProvider owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel != LogLevel.Warning)
+                {
+                    return;
+                }
+
+                lock (owner._warnings)
+                {
+                    owner._warnings.Add(formatter(state, exception));
+                }
+            }
+        }
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(-1)]

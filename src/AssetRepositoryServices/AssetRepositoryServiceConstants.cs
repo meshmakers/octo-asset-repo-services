@@ -26,10 +26,10 @@ public static class AssetRepositoryServiceConstants
 
     /// <summary>
     ///     REST <c>Models/ImportRt</c>: full-access scope plus the tenant role <c>DataModelManagement</c> or
-    ///     <c>TenantManagement</c>. The import writes entities of any type, so it was scope-only no more than any other
-    ///     write; until the import judges every entity by the caller's own grants, a caller without one of these roles gets
-    ///     <c>403</c> with code <see cref="ImportRtRoleRequiredCode" /> - in Enforce of the default writer rule; AuditOnly
-    ///     logs the call and lets it pass, Off lets it pass.
+    ///     <c>TenantManagement</c>. The import writes entities of any type, so in Enforce of the default writer rule a
+    ///     caller without one of these roles gets <c>403</c> with code <see cref="ImportRtRoleRequiredCode" />; AuditOnly
+    ///     logs the call and lets it pass, Off lets it pass. The import job then applies the caller's write rules and the
+    ///     default writer rule to every entity on top.
     /// </summary>
     internal const string ImportRtPolicy = "ImportRtPolicy";
 
