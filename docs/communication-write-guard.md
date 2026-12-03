@@ -24,7 +24,7 @@ through the methods and gets no generic write.
 | `DeployableWorkload` and every derived type (`Adapter`, `Application` with its `SecretDefaults`, `AdapterPool`, and every type another model derives from them) | chart name, chart version, values, `ReceivesClusterSecrets`, ingress, the `HelmRepository` and `Hosts` associations |
 | `DeploymentSite` | the site a workload is installed on |
 | `HelmRepositoryConfiguration` | repository URL and credentials the chart is pulled with |
-| `ServiceAccountConfiguration` | client id, secret and issuer projected into an adapter's deploy (`DeploymentSiteService.AppendPipelineServiceAccountOverridesAsync` in the communication controller): an issuer set by an attacker would receive the client secret |
+| `ServiceAccountConfiguration` | client id, secret and issuer projected into an adapter's deploy by the communication controller: an issuer set by an attacker would receive the client secret |
 
 A create is judged on exactly the type it names. An update, a delete and each end of an association edge are judged on
 the named type and the types derived from it (a write that names a base type can hit a stored entity of a derived type),
@@ -51,7 +51,7 @@ controller, the operator and platform services write through the engine, not thr
 |---|---|---|
 | `CommunicationWriteAuthorization:Mode` | `OCTO_COMMUNICATIONWRITEAUTHORIZATION__MODE` | `LogOnly` (**default**, also when unset), `Enforce`; any other value means `Enforce` with a warning (fail closed) |
 
-It is the same key as the communication controller's REST write policy , so one setting per cluster arms both
+It is the same key as the communication controller's REST write policy (AB#10479), so one setting per cluster arms both
 services; each service reads its own configuration. The value is read on every write, a change needs no restart.
 
 - **LogOnly**: the write goes ahead. One warning per caller, type and operation every 10 minutes: `Generic update of

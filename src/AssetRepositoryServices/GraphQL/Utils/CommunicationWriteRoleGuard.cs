@@ -90,8 +90,8 @@ internal sealed class CommunicationWriteRoleRequiredException(string ckTypeId) :
 ///     <para>
 ///         What it does not judge: system sessions and in-process callers without a principal (blueprint seeds, the
 ///         communication controller, operator and platform services write through the engine, not through this API),
-///         the CK methods (their own role lists), <c>ImportRt</c> (the engine's default writer rule; a follow-up 
-///         moves this guard into that rule). The scope gate (<c>GraphQl:EnforceMutationScope</c>) is
+///         the CK methods (their own role lists), <c>ImportRt</c> (the engine's default writer rule; a follow-up,
+///         AB#10487, moves this guard into that rule). The scope gate (<c>GraphQl:EnforceMutationScope</c>) is
 ///         independent: it decides whether the token may mutate at all, this guard decides which roles may write these
 ///         types.
 ///     </para>
@@ -437,7 +437,13 @@ internal interface IStoredEntityReader
     Task<IReadOnlyList<RtEntity>> ReadAsync(RtCkId<CkTypeId> namedCkTypeId, IReadOnlyCollection<OctoObjectId> rtIds);
 }
 
-/// <summary>The reader over the tenant repository in the caller's session.</summary>
+/// <summary>
+///     The reader over the tenant repository in the caller's session. It reads the collection of the named type's
+///     collection root, the same collection the engine's write of that change addresses (both resolve it from the named
+///     type), so the guard judges exactly the records the write can reach. An id stored in another collection is not
+///     read and not written: the engine answers it as missing. The engine itself refuses a write of a record stored as
+///     a type outside the named subtree (AB#10489); this read stays as the guard's own check until AB#10489 is merged.
+/// </summary>
 internal sealed class RepositoryStoredEntityReader(IRuntimeRepository repository, IOctoSession session)
     : IStoredEntityReader
 {
