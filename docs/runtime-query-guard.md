@@ -117,7 +117,7 @@ Behaviour per form (selection without items and without `first`):
 |---|---|---|
 | indirect navigation of a typed entity (`associations(…, includeIndirect: true)`) | count-only, loads no target | not in the schema (generic connection) |
 | indirect navigation of a generic entity (`associations { targets(…, includeIndirect: true) }`) | count-only, loads no target | not in the schema (generic connection) |
-| top-level `runtime.<CkType>` (also with `rtId` / `rtIds`) | server-side count, loads no document | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
+| top-level `runtime.<CkType>` (also with `rtId` / `rtIds`) | server-side count, loads no document | without a key lookup unbounded (`NoFirst`): warned in `Warn`, refused with `ASSET1007` in `Enforce`; a key lookup with at most `MaxPageSize` keys (also a single `rtId`) is bounded and never refused; with more keys `TooManyKeys` |
 | top-level `runtime.runtimeEntities` (also with `rtId` / `rtIds`) | server-side count, loads no document | not in the schema (generic connection) |
 | typed navigation field (`children(…)`, direct) | count-only | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
 

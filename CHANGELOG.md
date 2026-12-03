@@ -11,7 +11,7 @@
   the parent's refusal). Stale comment on the decision scope fixed. Tests
   `RuntimeQueryNestedNavigationGuardTests` (unit: bound on a long-lived user context, a second execution always logged
   and refused; integration: `NestedRefusalsOnly`).
-- AB#10285 Fix: a nested connection page with `sortOrder`, `fieldFilter`, a text or attribute search, `ckTypeIds` or
+- AB#10285, AB#10433 Fix: a nested connection page with `sortOrder`, `fieldFilter`, a text or attribute search, `ckTypeIds` or
   aggregations costs the same number of MongoDB commands for a batch of parents as without them, instead of about two
   per parent. The DataLoader key of the nested navigations used `RtEntityQueryOptions.GetHashCode()`, which hashes the
   sort and filter lists by reference, so every parent got a batch loader of its own; the key is now a deterministic text
@@ -19,7 +19,9 @@
   hash collision. A value the key cannot write completely (a foreign type) makes the key unique for that call: no
   batching, never a shared loader. Pages are unchanged. Measured for `associations(...)` and `targets(...)` with
   `sortOrder` and `fieldFilter`; the typed navigation fields and the other options share the same key, covered by the
-  key's unit tests. Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
+  key's unit tests. This also fixes the data-flows page of Refinery Studio, whose sorted typed navigation
+  `executedPipeline(first: 20, sortOrder: [...])` on every pipeline used a batch loader per pipeline and exhausted the
+  MongoDB connection pool (AB#10433). Tests `QueryOptionsBatchKeyTests`, `SortedNestedPageBatchingTests`
   (commands for 2 vs 8 origins, each page of the batch equals the page of that origin alone). Dates in a filter are
   keyed in the round-trip form, so filters a millisecond apart never share a loader.
 - AB#10286 Fix: an indirect navigation (`associations(…, includeIndirect: true)` of a typed entity,
