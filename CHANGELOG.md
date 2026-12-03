@@ -38,6 +38,12 @@
   bounded); test `TopLevelCountOnlyPageInfoTests.TypeNameAlone_LoadsNoEntity`. The caller inventory found no GraphQL
   caller that selects an aggregation without `first`. Known gap, documented: the `rows` of a persisted or transient query
   take the count path for `totalCount` alone; `pageInfo` or `__typename` alone without `first` still loads every row.
+  The key lookup of the entry points (`rtId` / `rtIds`) takes the count-only form too: `totalCount`, `pageInfo` or
+  `__typename` alone asks the repository for take 0 and loads no document, also for more keys than the guard's limit
+  (before, it loaded every listed entity while the guard rated the selection bounded); test
+  `TopLevelCountOnlyPageInfoTests.KeyLookupWithoutItems_ManyKeys_LoadsNoEntity_AndEqualsTheItemSelection`.
+  Merge order: the indirect count-only form needs octo-construction-kit-engine-mongodb e257d58b (take 0 on indirect
+  association targets) released first; an older engine refuses take 0 there.
 - AB#10393 New: counter `octo.graphql.deprecated.calls` (meter `Meshmakers.Octo.GraphQlDeprecation`, Dash0
   `octo_graphql_deprecated_calls_total`): one increment per executed selection of a deprecated GraphQL field or mutation
   (a field with a deprecation reason, `@deprecated` in SDL), labels `field` (`<type>.<field>`, capped at 1000 values),

@@ -107,7 +107,9 @@ bounded and never refused.
 
 The same holds for the entry points `runtime.<CkType>` and `runtime.runtimeEntities`: `totalCount` and/or
 `pageInfo` without items are answered by the server-side count (`CountRtEntitiesByTypeAsync`), which loads no document,
-with the `pageInfo` of the item selection for the same paging arguments.
+with the `pageInfo` of the item selection for the same paging arguments. A key lookup of an entry point (`rtId` /
+`rtIds`, any number of keys) with such a selection - also `__typename` alone - asks the repository for its count-only
+form (take 0): the matching keys are counted on the server and no document is loaded.
 
 Behaviour per form (selection without items and without `first`):
 
@@ -115,8 +117,8 @@ Behaviour per form (selection without items and without `first`):
 |---|---|---|
 | indirect navigation of a typed entity (`associations(…, includeIndirect: true)`) | count-only, loads no target | not in the schema (generic connection) |
 | indirect navigation of a generic entity (`associations { targets(…, includeIndirect: true) }`) | count-only, loads no target | not in the schema (generic connection) |
-| top-level `runtime.<CkType>` | server-side count, loads no document | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
-| top-level `runtime.runtimeEntities` | server-side count, loads no document | not in the schema (generic connection) |
+| top-level `runtime.<CkType>` (also with `rtId` / `rtIds`) | server-side count, loads no document | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
+| top-level `runtime.runtimeEntities` (also with `rtId` / `rtIds`) | server-side count, loads no document | not in the schema (generic connection) |
 | typed navigation field (`children(…)`, direct) | count-only | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
 
 `aggregation` and `fieldAggregations` exist only on the typed entity connections (the generic
@@ -234,4 +236,4 @@ the ASSET error family until a coded error contract exists; it moves there then.
   aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
 - Count-only forms: `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
   navigations, `pageInfo` equal to the item selection), `TopLevelCountOnlyPageInfoTests` (top-level `pageInfo` counted on
-  the server, equal to the item selection); engine-mongodb `IndirectAssociationCountOnlyTests`.
+  the server, equal to the item selection; key lookups with more keys than the limit take the count-only form); engine-mongodb `IndirectAssociationCountOnlyTests`.

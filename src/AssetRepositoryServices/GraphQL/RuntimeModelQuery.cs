@@ -399,14 +399,9 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
             if (keysList.Any())
             {
-                var resultSetIds = await tenantRepository.GetRtEntitiesByIdAsync(
-                    sessionAccessor.Session, ckTypeId, keysList, queryOptions,
-                    offset, arg.First);
-
                 _logger.LogDebug("GraphQL query handling returning data by keys");
-                return ConnectionUtils.ToOctoConnection(resultSetIds.Items.Select(RtEntityDtoType.CreateRtEntityDto), arg,
-                    resultSetIds.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0, (int)resultSetIds.TotalCount,
-                    resultSetIds.AggregationResult, resultSetIds.FieldAggregationResult);
+                return await QueryRtEntitiesByIdsAsync(arg, tenantRepository, sessionAccessor.Session, ckTypeId,
+                    keysList, queryOptions, offset);
             }
 
             _logger.LogDebug("GraphQL query handling returning data");
@@ -456,15 +451,9 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
             if (keysList.Any())
             {
-                var resultSetIds =
-                    await tenantRepository.GetRtEntitiesByIdAsync(
-                        sessionAccessor.Session, ckTypeId, keysList, rtEntityQueryOptions,
-                        offset, arg.First);
-
                 _logger.LogDebug("GraphQL query handling returning data by keys");
-                return ConnectionUtils.ToOctoConnection(resultSetIds.Items.Select(RtEntityDtoType.CreateRtEntityDto), arg,
-                    resultSetIds.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0, (int)resultSetIds.TotalCount,
-                    resultSetIds.AggregationResult, resultSetIds.FieldAggregationResult);
+                return await QueryRtEntitiesByIdsAsync(arg, tenantRepository, sessionAccessor.Session, ckTypeId,
+                    keysList, rtEntityQueryOptions, offset);
             }
 
             _logger.LogDebug("GraphQL query handling returning data");
@@ -505,6 +494,32 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
         return ConnectionUtils.ToOctoConnection(items.Select(RtEntityDtoType.CreateRtEntityDto), arg,
             total > 0 ? offset.GetValueOrDefault(0) : 0, total,
             resultSet.AggregationResult, resultSet.FieldAggregationResult);
+    }
+
+    /// <summary>
+    ///     The runtime entities of a CK type looked up by <c>rtId</c> / <c>rtIds</c> (typed and generic query). A
+    ///     selection of <c>totalCount</c>, <c>pageInfo</c> and/or <c>__typename</c> alone
+    ///     (<see cref="ResolveConnectionContextExtensions.IsCountOrPageInfoOnlySelected" />) asks the repository for
+    ///     take 0, its count-only form: the number of matching keys is counted on the server and no document is
+    ///     loaded, whatever <c>first</c> says, like <see cref="QueryRtEntitiesByTypeAsync" />. Any other selection loads
+    ///     the page.
+    /// </summary>
+    internal static async Task<object> QueryRtEntitiesByIdsAsync(IResolveConnectionContext<object?> arg,
+        ITenantRepository tenantRepository, IOctoSession session, RtCkId<CkTypeId> ckTypeId,
+        IReadOnlyList<OctoObjectId> keys, RtEntityQueryOptions queryOptions, int? offset)
+    {
+        if (arg.IsCountOrPageInfoOnlySelected())
+        {
+            var countOnly = await tenantRepository.GetRtEntitiesByIdAsync(session, ckTypeId, keys, queryOptions,
+                null, 0);
+            return ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, object?>(arg, countOnly.TotalCount);
+        }
+
+        var resultSetIds = await tenantRepository.GetRtEntitiesByIdAsync(session, ckTypeId, keys, queryOptions,
+            offset, arg.First);
+        return ConnectionUtils.ToOctoConnection(resultSetIds.Items.Select(RtEntityDtoType.CreateRtEntityDto), arg,
+            resultSetIds.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0, (int)resultSetIds.TotalCount,
+            resultSetIds.AggregationResult, resultSetIds.FieldAggregationResult);
     }
 
     private static AggregationTypesDto MapAggregationType(Enum aggregationType)
