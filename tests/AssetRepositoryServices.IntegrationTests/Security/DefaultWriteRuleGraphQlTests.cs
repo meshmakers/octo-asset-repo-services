@@ -224,6 +224,8 @@ public class DefaultWriteRuleGraphQlTests
                 item = new
                 {
                     ckTypeId = FacilityCkTypeId,
+                    // attributes is a required field of RtEntityUpdate: an association-only update sends none.
+                    attributes = Array.Empty<object>(),
                     associations = new[]
                     {
                         new
@@ -360,9 +362,15 @@ public class DefaultWriteRuleGraphQlTests
     private static string DeleteVariables(string rtId) =>
         JsonSerializer.Serialize(new { entities = new[] { new { rtId, ckTypeId = CustomerCkTypeId } } });
 
+    // An entity is stored in the collection of its root type: OperatingFacility derives from Asset, so a facility lives in
+    // RtEntity_AssetRepositoryIntegrationTestAsset (a lookup in a collection of its own would find nothing and make every
+    // "nothing is persisted" assertion on facilities vacuous).
+    private const string FacilityRootCkTypeId = "AssetRepositoryIntegrationTest/Asset";
+
     private IMongoCollection<BsonDocument> Collection(string ckTypeId) =>
         new MongoClient(_fixture.GetConnectionString()).GetDatabase(_fixture.SystemDatabaseName)
-            .GetCollection<BsonDocument>($"RtEntity_{ckTypeId.Replace("/", string.Empty)}");
+            .GetCollection<BsonDocument>(
+                $"RtEntity_{(ckTypeId == FacilityCkTypeId ? FacilityRootCkTypeId : ckTypeId).Replace("/", string.Empty)}");
 
     private async Task<bool> ExistsAsync(string ckTypeId, string wellKnownName) =>
         await Collection(ckTypeId).Find(new BsonDocument("rtWellKnownName", wellKnownName)).AnyAsync(Ct);
