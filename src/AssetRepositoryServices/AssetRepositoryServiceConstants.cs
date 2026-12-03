@@ -25,6 +25,18 @@ public static class AssetRepositoryServiceConstants
     internal const string DataModelManagementPolicy = "DataModelManagementPolicy";
 
     /// <summary>
+    ///     REST <c>Models/ImportRt</c>: full-access scope plus the tenant role <c>DataModelManagement</c> or
+    ///     <c>TenantManagement</c>. The import writes entities of any type, so it was scope-only no more than any other
+    ///     write; until the import judges every entity by the caller's own grants, a caller without one of these roles gets
+    ///     <c>403</c> with code <see cref="ImportRtRoleRequiredCode" /> - in Enforce of the default writer rule; AuditOnly
+    ///     logs the call and lets it pass, Off lets it pass.
+    /// </summary>
+    internal const string ImportRtPolicy = "ImportRtPolicy";
+
+    /// <summary>Stable error code of a refused <see cref="ImportRtPolicy" /> (REST <c>403</c> body <c>code</c>).</summary>
+    internal const string ImportRtRoleRequiredCode = "ImportRtRoleRequired";
+
+    /// <summary>
     ///     AB#8529: stable error code of a refused <see cref="DataModelManagementPolicy" /> (REST <c>403</c> body
     ///     <c>code</c>, GraphQL error <c>extensions.code</c>).
     /// </summary>

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Breaking (in Enforce): writes need a writer role, REST `Models/ImportRt` needs `DataModelManagement` or
+  `TenantManagement` (AB#10093).** The engine's default writer rule judges every GraphQL mutation (typed and generic,
+  association changes, CK methods): a principal without a role of the type's writer set (`TenantManagement`,
+  `Development`, `DataModelManagement`, `CommunicationManagement`; `DashboardManagement` for System.UI, `BotManagement`
+  for System.Bot, `ReportingManagement` for System.Reporting) can no longer create, update or delete entities of types
+  without an enforced data policy (message 178 in the error details). `Models/ImportRt` takes the new `ImportRtPolicy`:
+  full-access scope plus one of the two roles, `403` with code `ImportRtRoleRequired` otherwise. Both follow
+  `DataPermissions:DefaultWriters:Mode` (chart value per cluster): `AuditOnly` (default of this release) logs and lets
+  the call pass, `Enforce` refuses, `Off` disables. The file system baseline resolver passes the mode through. Blueprint
+  installs and seeds run as system writes and are not affected. Tests `ImportRtAuthorizationTests`,
+  `DefaultWriteRuleWiringTests`.
+
+
 - AB#10393 New: counter `octo.graphql.deprecated.calls` (meter `Meshmakers.Octo.GraphQlDeprecation`, Dash0
   `octo_graphql_deprecated_calls_total`): one increment per executed selection of a deprecated GraphQL field or mutation
   (a field with a deprecation reason, `@deprecated` in SDL), labels `field` (`<type>.<field>`, capped at 1000 values),

@@ -262,12 +262,14 @@ public class ModelsController : ControllerBase
     ///     (AB#8705: user token Interactive, client-credentials and delegated tokens Client). The caller's roles travel
     ///     with the job: the import applies the caller's data-permission write rules, so entities of a type
     ///     the caller may not write, and under an owned-only grant records of another owner or another owner value, are
-    ///     refused (the job fails, nothing written).
+    ///     refused (the job fails, nothing written). The caller needs the tenant role <c>DataModelManagement</c> or
+    ///     <c>TenantManagement</c> (<c>403</c> with code <c>ImportRtRoleRequired</c> otherwise); the import job applies the
+    ///     default writer rule of the engine on top.
     /// </returns>
     [HttpPost]
     [RequestSizeLimit(300_000_000)]
     [Route("ImportRt")]
-    [Authorize(AssetRepositoryServiceConstants.TenantAssetApiReadWritePolicy)]
+    [Authorize(AssetRepositoryServiceConstants.ImportRtPolicy)]
     [ProducesResponseType(typeof(TransferModelResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status401Unauthorized)]
