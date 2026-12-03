@@ -358,19 +358,22 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             .NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
     }
 
-    // ---- the engine's stored-type invariant through GraphQL (AB#10489 / AB#10499), independent of this guard ----
+    // ---- the engine's stored-type invariant through GraphQL, independent of this guard ----
 
-    // Tyr's closure condition (AB#10489 comment 6721775, item 3): with the communication guard only logging, a caller
-    // that names an unguarded sibling with the rtId of a guarded configuration or workload is refused by the engine
-    // like a missing entity - the same errors as for an rtId that exists nowhere - and nothing is written.
+    // With the communication guard only logging, a caller that names an unguarded sibling with the rtId of a guarded
+    // configuration or workload is refused by the engine like a missing entity - the same errors (and no data) as for
+    // an rtId that exists nowhere - and nothing is written. The same caller still writes the sibling's own entity.
     [Fact]
     public async Task StoredTypeInvariant_GuardOnlyLogging_SiblingNamedWrites_AreAnsweredLikeAMissingEntity()
     {
         _fixture.SetMode(null); // LogOnly: the guard lets the write pass, the engine decides.
         var missingRtId = OctoObjectId.GenerateNewId().ToString();
+        var serviceAccountName = await ReadAsync(ServiceAccountType, _serviceAccountRtId, "name");
+        var repositoryName = await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "name");
 
+        // "name" is an attribute of the sibling and of the guarded types, so a write that got through would show.
         async Task<string> UpdateAnswerAsync(string rtId) => Normalize(await UpdateAsync(RoleLessClient(), MqttType,
-            rtId, ("host", "attacker.example.invalid")), rtId);
+            rtId, ("name", "rewritten-through-the-sibling"), ("host", "attacker.example.invalid")), rtId);
 
         async Task<string> DeleteAnswerAsync(string rtId) => Normalize(await _fixture.ExecuteGraphQlAsync(
             DeleteMutation, Serialize(new { entities = new[] { new { rtId, ckTypeId = PipelineType } } }),
@@ -382,21 +385,28 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
         var deleteOfTheApplication = await DeleteAnswerAsync(_applicationRtId);
         var deleteOfAMissingRtId = await DeleteAnswerAsync(missingRtId);
 
-        updateOfAMissingRtId.Should().NotBeEmpty();
+        updateOfAMissingRtId.Should().NotEndWith("errors: ", "the missing rtId must be refused");
         updateOfTheServiceAccount.Should().Be(updateOfAMissingRtId);
         updateOfTheRepository.Should().Be(updateOfAMissingRtId);
-        deleteOfAMissingRtId.Should().NotBeEmpty();
+        deleteOfAMissingRtId.Should().NotEndWith("errors: ", "the missing rtId must be refused");
         deleteOfTheApplication.Should().Be(deleteOfAMissingRtId);
+        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "name")).Should().Be(serviceAccountName);
         (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
             .Should().Be("https://identity.example.invalid/");
+        (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "name")).Should().Be(repositoryName);
         (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "repositoryUrl"))
             .Should().Be("https://charts.example.invalid/legit/");
         (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+
+        // Control: nothing refuses this caller in general - the same update of an entity stored as the sibling passes.
+        AssertAllowed(await UpdateAsync(RoleLessClient(), MqttType, _mqttRtId, ("name", "renamed-by-the-caller")));
+        (await ReadAsync(MqttType, _mqttRtId, "name")).Should().Be("renamed-by-the-caller");
     }
 
-    /// <summary>The errors of a result (code and message, the rtId replaced), empty when it has none.</summary>
+    /// <summary>The data and the errors (code and message) of a result, the rtId replaced.</summary>
     private string Normalize(ExecutionResult result, string rtId) =>
-        string.Join(" | ", (result.Errors ?? []).Select(e => $"{e.Code}: {e.Message.Replace(rtId, "<rtId>")}"));
+        $"data: {_fixture.SerializeGraphQl(new ExecutionResult { Data = result.Data }).Replace(rtId, "<rtId>")} " +
+        $"errors: {string.Join(" | ", (result.Errors ?? []).Select(e => $"{e.Code}: {e.Message.Replace(rtId, "<rtId>")}"))}";
 
     // ---- octo-cli SetWorkloadResources / MCP WorkloadResourcesAccess: a clear code, no 500 ----
 
