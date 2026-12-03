@@ -51,7 +51,7 @@ controller, the operator and platform services write through the engine, not thr
 |---|---|---|
 | `CommunicationWriteAuthorization:Mode` | `OCTO_COMMUNICATIONWRITEAUTHORIZATION__MODE` | `LogOnly` (**default**, also when unset), `Enforce`; any other value means `Enforce` with a warning (fail closed) |
 
-It is the same key as the communication controller's REST write policy (AB#10479), so one setting per cluster arms both
+It is the same key as the communication controller's write policy for its REST endpoints, so one setting per cluster arms both
 services; each service reads its own configuration. The value is read on every write, a change needs no restart.
 
 - **LogOnly**: the write goes ahead. One warning per caller, type and operation every 10 minutes: `Generic update of
