@@ -13,7 +13,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Security;
 
 /// <summary>
-///     <see cref="CommunicationWriteGuardFixture" /> with the engine's default writer rule (AB#10093) in <c>Enforce</c>
+///     <see cref="CommunicationWriteGuardFixture" /> with the engine's default writer rule in <c>Enforce</c>
 ///     and no data policy: both guards active at the same time.
 /// </summary>
 // ReSharper disable once ClassNeverInstantiated.Global
@@ -49,7 +49,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleCollection
 }
 
 /// <summary>
-///     The communication write guard (AB#10464) and the engine's default writer rule (AB#10093) together, both in
+///     The communication write guard and the engine's default writer rule together, both in
 ///     <c>Enforce</c>. The default writer set is wider than the communication writers (it holds <c>Development</c> and
 ///     <c>DataModelManagement</c>), so the communication guard must still refuse such a caller on a guarded type, the
 ///     default writer rule must still refuse a role-less caller on an ungoverned type the communication guard does not
@@ -85,7 +85,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
 
     private static ClaimsPrincipal RoleLessClient() => Token(("client_id", "probe-noroles"), ("scope", "octo_api"));
 
-    /// <summary>A default writer (AB#10093) that is no communication writer.</summary>
+    /// <summary>A default writer that is no communication writer.</summary>
     private static ClaimsPrincipal DevelopmentUser() =>
         Token(("sub", "65f0c0ffee65f0c0ffee1050"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "Development"));
 
@@ -187,7 +187,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
         attributes = new (string Name, object? Value)[]
             {
                 ("name", $"cust-{Guid.NewGuid():N}"), ("firstName", "A"), ("lastName", "B"), ("street", "S 1"),
-                ("postalCode", "1234"), ("city", "C")
+                ("postalCode", "1234"), ("city", "C"), ("country", "Austria")
             }
             .Select(a => new { attributeName = a.Name, value = a.Value }).ToArray()
     };

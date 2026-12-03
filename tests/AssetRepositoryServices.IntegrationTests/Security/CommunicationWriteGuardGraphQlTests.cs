@@ -193,6 +193,14 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             entities = new[] { Entity(ApplicationType, "attacker-app", WorkloadAttributes("attacker-chart", "6.6.6")) }
         }), RoleLessClient());
         AssertRefused(create);
+        AssertRefused(await _fixture.ExecuteGraphQlAsync(CreateMutation, Serialize(new
+        {
+            entities = new[]
+            {
+                Entity(DeploymentSiteType, "attacker-site", ("communicationState", 0), ("configurationState", 0),
+                    ("environment", 1), ("deploymentState", 0))
+            }
+        }), RoleLessClient()));
 
         AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
         {
@@ -202,6 +210,41 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
         {
             entities = new[] { new { rtId = _siteRtId, ckTypeId = DeploymentSiteType } }
         }), RoleLessClient()));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+        (await ReadAsync(DeploymentSiteType, _siteRtId, "name")).Should().NotBeNull("the site is not deleted");
+    }
+
+    // ---- abuse cases 1 and 5 through the rows of a persisted query ----
+
+    [Fact]
+    public async Task QueryRow_RoleLessClient_CannotCreateUpdateOrDeleteWorkloads()
+    {
+        // the persisted query is saved by the tenant administrator; the rows are written by the role-less client
+        var queryRtId = await CreateAsync("System/SimpleRtQuery", $"app-rows-{Guid.NewGuid():N}"[..17],
+            ("queryCkTypeId", ApplicationType), ("columns", new[] { "chartName" }));
+        _fixture.SetMode("Enforce");
+
+        AssertRefused(await _fixture.ExecuteGraphQlAsync($$"""
+            mutation { runtime { runtimeQuery(rtId: "{{queryRtId}}") {
+              create(entities: [{ ckTypeId: "{{ApplicationType}}", cells: [
+                { attributePath: "name", value: "row-attacker-app" },
+                { attributePath: "chartName", value: "attacker-chart" }
+              ] }]) { ckTypeId }
+            } } }
+            """, user: RoleLessClient()));
+        AssertRefused(await _fixture.ExecuteGraphQlAsync($$"""
+            mutation { runtime { runtimeQuery(rtId: "{{queryRtId}}") {
+              update(entities: [{ rtId: "{{_applicationRtId}}", item: { ckTypeId: "{{ApplicationType}}", cells: [
+                { attributePath: "chartName", value: "row-injected-chart" }
+              ] } }]) { ckTypeId }
+            } } }
+            """, user: RoleLessClient()));
+        AssertRefused(await _fixture.ExecuteGraphQlAsync($$"""
+            mutation { runtime { runtimeQuery(rtId: "{{queryRtId}}") {
+              delete(entities: [{ rtId: "{{_applicationRtId}}", ckTypeId: "{{ApplicationType}}" }])
+            } } }
+            """, user: RoleLessClient()));
 
         (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
     }

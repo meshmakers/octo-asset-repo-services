@@ -27,7 +27,9 @@
   `octo.communication_write.decisions` (`outcome`, `operation`, `principal_kind`). Before Enforce, the CD client of
   `ensure-ec-captcha-default.sh` needs `CommunicationManagement` (AB#10048). Docs `docs/communication-write-guard.md`;
   tests `CommunicationWriteGuardGraphQlTests` against System.Communication 4.26.0 (testData snapshots, also System.Bot
-  3.9.0). `ImportRt` stays with the engine's default writer rule (AB#10093); follow-up AB#10487.
+  3.9.0), including the rows of a persisted query; `CommunicationWriteGuardWithDefaultWriteRuleTests` runs it together
+  with the engine's default writer rule, both in Enforce. `ImportRt` stays with the engine's default writer rule
+  (AB#10093); follow-up AB#10487.
 - AB#9775 Fix: the nested query guard keeps its per-navigation decisions per execution, held weakly by the execution
   object and released with it, so a user context that lives for a whole websocket connection no longer grows them; and
   executions are told apart by object identity instead of identity hashes, so a hash collision can no longer reuse
