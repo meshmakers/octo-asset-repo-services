@@ -35,7 +35,9 @@ public class CommunicationWriteRoleGuardStoredTypeTests
             NullLogger.Instance);
 
         refused.Should().NotBeNull();
-        refused!.Value.CkTypeId.Should().Be(DeploymentSite);
+        // the error names the type the caller named; the stored type is kept for the server log only
+        refused!.Value.CkTypeId.Should().Be(Pipeline);
+        refused.Value.StoredCkTypeId.Should().Be(DeploymentSite);
         refused.Value.Operation.Should().Be(CommunicationWriteOperation.Delete);
     }
 
@@ -44,12 +46,43 @@ public class CommunicationWriteRoleGuardStoredTypeTests
     {
         var rtId = OctoObjectId.GenerateNewId();
         var reader = new FixedReader(new RtEntity { RtId = rtId, CkTypeId = Pipeline });
+        // the named and the stored type are the same, so no cache lookup decides
 
         var refused = await CommunicationWriteRoleGuard.FindRefusedByStoredTypeAsync(_ckCache, reader, TenantId,
             [new CommunicationWriteTarget(Pipeline, CommunicationWriteOperation.Update, false, rtId)],
             NullLogger.Instance);
 
         refused.Should().BeNull();
+    }
+
+    // Fail closed: a stored type the CK cache cannot resolve (a model in ResolveFailed may derive from a guarded type).
+    [Fact]
+    public async Task AStoredTypeTheCacheCannotResolve_IsRefused()
+    {
+        var rtId = OctoObjectId.GenerateNewId();
+        var customWorkload = new RtCkId<CkTypeId>("Customer.Workloads/EdgeAdapter");
+        var reader = new FixedReader(new RtEntity { RtId = rtId, CkTypeId = customWorkload });
+
+        var refused = await CommunicationWriteRoleGuard.FindRefusedByStoredTypeAsync(_ckCache, reader, TenantId,
+            [new CommunicationWriteTarget(Pipeline, CommunicationWriteOperation.Update, false, rtId)],
+            NullLogger.Instance);
+
+        refused.Should().NotBeNull();
+        refused!.Value.StoredCkTypeId.Should().Be(customWorkload);
+    }
+
+    // Fail closed: a stored entity without a type is judged as a guarded write.
+    [Fact]
+    public async Task AStoredEntityWithoutAType_IsRefused()
+    {
+        var rtId = OctoObjectId.GenerateNewId();
+        var reader = new FixedReader(new RtEntity { RtId = rtId, CkTypeId = null });
+
+        var refused = await CommunicationWriteRoleGuard.FindRefusedByStoredTypeAsync(_ckCache, reader, TenantId,
+            [new CommunicationWriteTarget(Pipeline, CommunicationWriteOperation.Delete, false, rtId)],
+            NullLogger.Instance);
+
+        refused.Should().NotBeNull();
     }
 
     // Fail closed: a stored type that cannot be read is judged as a guarded write.
@@ -122,7 +155,7 @@ public class CommunicationWriteRoleGuardStoredTypeTests
             CommunicationWriteRoleGuard.TargetsOf([], [association]).ToList(), NullLogger.Instance);
 
         refused.Should().NotBeNull();
-        refused!.Value.CkTypeId.Should().Be(DeploymentSite);
+        refused!.Value.StoredCkTypeId.Should().Be(DeploymentSite);
         refused.Value.Operation.Should().Be(CommunicationWriteOperation.Association);
     }
 

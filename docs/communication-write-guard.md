@@ -33,8 +33,11 @@ collection root, whatever type the caller names, and types share collections (`D
 Adapter, AdapterPool and DeploymentSite together with Pipeline and PipelineTrigger; `System/Configuration` holds
 HelmRepositoryConfiguration and ServiceAccountConfiguration together with the other configuration types). So for a
 caller without a writer role, every such write whose named type is not guarded reads the addressed entities by id in
-that collection (one read per named type) and is refused when one is stored as a guarded type. A read that fails is a
-refusal (fail closed); an id that is not stored is left to the engine, which answers it as missing. Pipeline configuration types (MQTT, SFTP, SAP, ...) and runtime
+that collection (one read per named type) and is refused when one is stored as a guarded type. A read that fails, a
+stored entity without a type and a stored type the tenant's CK cache cannot resolve are refusals (fail closed); an id
+that is not stored is left to the engine, which answers it as missing. The error names the type the caller named; the
+stored type appears in the server log only, because the read applies no data policy. The read costs one extra query per
+named type for callers without a writer role, also in `LogOnly`. Pipeline configuration types (MQTT, SFTP, SAP, ...) and runtime
 state types (pipeline executions, statistics, triggers, lent pools) are not listed: they decide no deploy. The integration
 test `EveryTypeWithDeployDecidingFields_IsGuarded` fails when a new type with chart, values, repository or issuer fields
 is not covered.

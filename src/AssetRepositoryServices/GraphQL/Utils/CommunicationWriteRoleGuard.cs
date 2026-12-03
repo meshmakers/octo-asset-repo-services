@@ -41,7 +41,8 @@ internal readonly record struct CommunicationWriteTarget(
     RtCkId<CkTypeId> CkTypeId,
     CommunicationWriteOperation Operation,
     bool ExactType,
-    OctoObjectId? RtId = null);
+    OctoObjectId? RtId = null,
+    RtCkId<CkTypeId>? StoredCkTypeId = null);
 
 /// <summary>
 ///     Thrown when a generic write of a deploy-deciding communication type is refused. Mapped to the GraphQL
@@ -266,14 +267,18 @@ internal static class CommunicationWriteRoleGuard
 
             foreach (var entity in stored)
             {
-                var storedType = entity.CkTypeId;
-                if (storedType == null || !SelfOrBaseListed(ckCacheService, tenantId, storedType))
-                {
-                    continue;
-                }
-
                 var target = group.First(t => t.RtId == entity.RtId);
-                return target with { CkTypeId = storedType, ExactType = true };
+                var storedType = entity.CkTypeId;
+                // Fail closed: a stored type that is missing, or that the tenant's CK cache cannot resolve (a model in
+                // ResolveFailed may derive from a guarded type), is judged as guarded.
+                if (storedType == null ||
+                    (storedType != group.Key && !ckCacheService.TryGetRtCkType(tenantId, storedType, out _)) ||
+                    SelfOrBaseListed(ckCacheService, tenantId, storedType))
+                {
+                    // The refusal names the type the caller named; the stored type goes to the server log only (the read
+                    // applied no data policy, so the caller must not learn the type of an id it may not see).
+                    return target with { StoredCkTypeId = storedType };
+                }
             }
         }
 
@@ -380,7 +385,7 @@ internal static class CommunicationWriteRoleGuard
         // Ids only: never a token, a name, an e-mail address or an entity value.
         var subject = user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         var clientId = user.FindFirst("client_id")?.Value;
-        var ckTypeId = refused.CkTypeId.FullName;
+        var ckTypeId = (refused.StoredCkTypeId ?? refused.CkTypeId).FullName;
 
         if (mode == CommunicationWriteAuthorizationMode.Enforce)
         {
