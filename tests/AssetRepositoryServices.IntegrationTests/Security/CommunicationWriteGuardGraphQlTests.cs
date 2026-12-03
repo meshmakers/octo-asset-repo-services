@@ -358,6 +358,46 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             .NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
     }
 
+    // ---- the engine's stored-type invariant through GraphQL (AB#10489 / AB#10499), independent of this guard ----
+
+    // Tyr's closure condition (AB#10489 comment 6721775, item 3): with the communication guard only logging, a caller
+    // that names an unguarded sibling with the rtId of a guarded configuration or workload is refused by the engine
+    // like a missing entity - the same errors as for an rtId that exists nowhere - and nothing is written.
+    [Fact]
+    public async Task StoredTypeInvariant_GuardOnlyLogging_SiblingNamedWrites_AreAnsweredLikeAMissingEntity()
+    {
+        _fixture.SetMode(null); // LogOnly: the guard lets the write pass, the engine decides.
+        var missingRtId = OctoObjectId.GenerateNewId().ToString();
+
+        async Task<string> UpdateAnswerAsync(string rtId) => Normalize(await UpdateAsync(RoleLessClient(), MqttType,
+            rtId, ("host", "attacker.example.invalid")), rtId);
+
+        async Task<string> DeleteAnswerAsync(string rtId) => Normalize(await _fixture.ExecuteGraphQlAsync(
+            DeleteMutation, Serialize(new { entities = new[] { new { rtId, ckTypeId = PipelineType } } }),
+            RoleLessClient()), rtId);
+
+        var updateOfTheServiceAccount = await UpdateAnswerAsync(_serviceAccountRtId);
+        var updateOfTheRepository = await UpdateAnswerAsync(_legitRepositoryRtId);
+        var updateOfAMissingRtId = await UpdateAnswerAsync(missingRtId);
+        var deleteOfTheApplication = await DeleteAnswerAsync(_applicationRtId);
+        var deleteOfAMissingRtId = await DeleteAnswerAsync(missingRtId);
+
+        updateOfAMissingRtId.Should().NotBeEmpty();
+        updateOfTheServiceAccount.Should().Be(updateOfAMissingRtId);
+        updateOfTheRepository.Should().Be(updateOfAMissingRtId);
+        deleteOfAMissingRtId.Should().NotBeEmpty();
+        deleteOfTheApplication.Should().Be(deleteOfAMissingRtId);
+        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
+            .Should().Be("https://identity.example.invalid/");
+        (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "repositoryUrl"))
+            .Should().Be("https://charts.example.invalid/legit/");
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+    }
+
+    /// <summary>The errors of a result (code and message, the rtId replaced), empty when it has none.</summary>
+    private string Normalize(ExecutionResult result, string rtId) =>
+        string.Join(" | ", (result.Errors ?? []).Select(e => $"{e.Code}: {e.Message.Replace(rtId, "<rtId>")}"));
+
     // ---- octo-cli SetWorkloadResources / MCP WorkloadResourcesAccess: a clear code, no 500 ----
 
     [Fact]
