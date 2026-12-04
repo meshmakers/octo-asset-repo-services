@@ -37,10 +37,13 @@ schema initialization.
   `ImportRt` and blueprint seeds keep ReadOnly importable by design (engine `IsWritableOutsideMethod`).
 - **Withheld values** (engine `WithheldAttributeValues`: the stored client and API resource secret values,
   `System.Identity/Value` in the records `Secret` and `UserToken`, declared ReadWrite) are treated like `Hidden` on every
-  read path through `CkTypeAttributeGraph.IsExposedInOutput` / `AccessQueryGuard.IsHidden`: no output field (the input
-  types keep it, writes are unchanged), dropped from the generic projections (also from a `System.Identity` record the
+  read path through `CkTypeAttributeGraph.IsExposedInOutput` / `AccessQueryGuard.IsHidden`: no output field (the generic input
+  types keep it; the System.Identity types are written only on the identity channel anyway, `writeAccess` since
+  System.Identity 3.6.0, so a generic create or update of a client is refused before and after), dropped from the generic projections (also from a `System.Identity` record the
   CK cache does not know), and not queryable. A path that ends on the whole record that holds the value
-  (`clientSecrets`) is refused for every operation (a group-by or sort on it would return or compare the value). The
+  (`clientSecrets`) is refused for every operation (a group-by or sort on it would return or compare the value),
+  including a query-row write of that cell (`EnsureWritablePath`, `ATTRIBUTE_NOT_WRITABLE`); such a write was refused by
+  the identity `writeAccess` already. The
   by-name fallback (navigation paths, unknown roots, entity-selector keys) matches the pair `container.value`
   (`ClientSecrets.Value`) and the container name, never the common name `Value` alone.
 - Queries: the engine's query column collector and the repository do not know `access`, so the asset-repo guards
