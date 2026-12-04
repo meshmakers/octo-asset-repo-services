@@ -40,7 +40,28 @@ internal static partial class AccessQueryGuard
 
     internal static bool IsHidden(CkTypeAttributeGraph? attribute)
     {
-        return attribute != null && !AttributeAccess.IsExposedInOutput(attribute.Access);
+        // Also a withheld value (WithheldAttributeValues: the stored client and API resource secret values), whose
+        // declared access is not Hidden - not projected, not queryable, not filterable.
+        return attribute != null && !attribute.IsExposedInOutput;
+    }
+
+    /// <summary>
+    ///     True when a member of a record whose CK record the cache does not know is a withheld value
+    ///     (<see cref="WithheldAttributeValues" />): <c>Value</c> of a <c>System.Identity</c> record. Fail closed like
+    ///     <see cref="IsHiddenName" /> for records projected without their CK record.
+    /// </summary>
+    internal static bool IsWithheldMemberOfUnknownRecord(RtCkId<CkRecordId>? ckRecordId, string attributeName)
+    {
+        if (ckRecordId == null || ckRecordId.IsEmpty ||
+            !string.Equals(attributeName.ToPascalCase(), "Value", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        const string identityModel = "System.Identity";
+        var model = ckRecordId.ModelId;
+        return model.StartsWith(identityModel, StringComparison.Ordinal) &&
+               (model.Length == identityModel.Length || model[identityModel.Length] is '-' or '@');
     }
 
     /// <summary>
@@ -64,7 +85,13 @@ internal static partial class AccessQueryGuard
     private static bool IsHiddenPath(ICkCacheService ckCacheService, string tenantId,
         CkTypeWithAttributesGraph? root, string? attributePath, IReadOnlySet<string> hiddenNames)
     {
-        if (string.IsNullOrWhiteSpace(attributePath) || hiddenNames.Count == 0)
+        if (string.IsNullOrWhiteSpace(attributePath))
+        {
+            return false;
+        }
+
+        var withheldPaths = GetNameSets(ckCacheService, tenantId).WithheldPaths;
+        if (hiddenNames.Count == 0 && withheldPaths.Count == 0)
         {
             return false;
         }
@@ -72,7 +99,9 @@ internal static partial class AccessQueryGuard
         // L10: an entity selector ([passwordHash=X]) is an equality lookup on the selector key.
         foreach (Match match in EntitySelectorKeyRegex().Matches(attributePath))
         {
-            if (hiddenNames.Contains(LastName(match.Groups[1].Value)))
+            var key = match.Groups[1].Value;
+            if (hiddenNames.Contains(LastName(key)) || ContainsWithheldPath(SegmentNames(key).ToList(), withheldPaths) ||
+                withheldPaths.Containers.Contains(LastName(key)))
             {
                 return true;
             }
@@ -81,8 +110,13 @@ internal static partial class AccessQueryGuard
         var normalized = QueryColumnPathResolver.NormalizePath(attributePath);
         if (!normalized.Contains("->") && root != null)
         {
-            // Every segment counts: a Hidden record-valued attribute also hides record.field (review M7 gap).
-            return ResolveSegments(ckCacheService, tenantId, root, normalized).Any(IsHidden);
+            // Every segment counts: a Hidden record-valued attribute also hides record.field (review M7 gap). A path that
+            // ends on a record (or record array) whose record holds a withheld value is refused too: a group-by, sort,
+            // column or aggregation on the whole record would return or compare the stored value with it.
+            var resolved = ResolveSegments(ckCacheService, tenantId, root, normalized).ToList();
+            return resolved.Any(IsHidden) ||
+                   (resolved.Count == SegmentNames(normalized).Count() && resolved.Count > 0 &&
+                    RecordReachesWithheld(ckCacheService, tenantId, resolved[^1].ValueCkRecordId, []));
         }
 
         // Navigation paths and unknown roots: by name (fail closed), every attribute segment after the last
@@ -95,7 +129,46 @@ internal static partial class AccessQueryGuard
             return false; // association meta column (totalCount / exists)
         }
 
-        return SegmentNames(lastSegment).Any(hiddenNames.Contains);
+        var segments = SegmentNames(lastSegment).ToList();
+        return segments.Any(hiddenNames.Contains) || ContainsWithheldPath(segments, withheldPaths) ||
+               (segments.Count > 0 && withheldPaths.Containers.Contains(segments[^1]));
+    }
+
+    /// <summary>True when the record (transitively) holds a withheld value (<see cref="WithheldAttributeValues" />).</summary>
+    private static bool RecordReachesWithheld(ICkCacheService ckCacheService, string tenantId,
+        CkId<CkRecordId>? recordId, HashSet<CkId<CkRecordId>> visited)
+    {
+        if (recordId == null || !visited.Add(recordId) ||
+            !ckCacheService.TryGetCkRecord(tenantId, recordId, out var record) || record == null)
+        {
+            return false;
+        }
+
+        return record.AllAttributes.Values.Any(member =>
+            member.IsWithheldValue || RecordReachesWithheld(ckCacheService, tenantId, member.ValueCkRecordId, visited));
+    }
+
+    /// <summary>
+    ///     A withheld value (<c>clientSecrets.value</c>) is matched as the pair of the record-valued attribute and its
+    ///     withheld member, not by the member name alone: <c>Value</c> is a common attribute name, and refusing every
+    ///     navigation path that ends on <c>value</c> would break unrelated queries.
+    /// </summary>
+    private static bool ContainsWithheldPath(IReadOnlyList<string> segments, WithheldPathSet withheldPaths)
+    {
+        if (withheldPaths.Count == 0)
+        {
+            return false;
+        }
+
+        for (var i = 0; i + 1 < segments.Count; i++)
+        {
+            if (withheldPaths.Contains($"{segments[i]}.{segments[i + 1]}"))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -105,7 +178,7 @@ internal static partial class AccessQueryGuard
         string tenantId, RtCkId<CkTypeId> ckTypeId, IReadOnlyCollection<CkTypeQueryColumn> columns)
     {
         var hiddenNames = GetHiddenAttributeNames(ckCacheService, tenantId);
-        if (hiddenNames.Count == 0)
+        if (hiddenNames.Count == 0 && GetNameSets(ckCacheService, tenantId).WithheldPaths.Count == 0)
         {
             return columns;
         }
@@ -121,7 +194,7 @@ internal static partial class AccessQueryGuard
         RtCkId<CkTypeId> ckTypeId, IEnumerable<string> paths, string operation)
     {
         var hiddenNames = GetHiddenAttributeNames(ckCacheService, tenantId);
-        if (hiddenNames.Count == 0)
+        if (hiddenNames.Count == 0 && GetNameSets(ckCacheService, tenantId).WithheldPaths.Count == 0)
         {
             return;
         }
@@ -219,7 +292,7 @@ internal static partial class AccessQueryGuard
         RtCkId<CkTypeId>? targetCkTypeId, RtEntityQueryOptions queryOptions)
     {
         var hiddenNames = GetHiddenAttributeNames(ckCacheService, tenantId);
-        if (hiddenNames.Count == 0)
+        if (hiddenNames.Count == 0 && GetNameSets(ckCacheService, tenantId).WithheldPaths.Count == 0)
         {
             return;
         }
@@ -239,7 +312,7 @@ internal static partial class AccessQueryGuard
         RtCkId<CkTypeId>? queryCkTypeId, IReadOnlyCollection<(string Path, string Operation)> paths)
     {
         var hiddenNames = GetHiddenAttributeNames(ckCacheService, tenantId);
-        if (hiddenNames.Count == 0)
+        if (hiddenNames.Count == 0 && GetNameSets(ckCacheService, tenantId).WithheldPaths.Count == 0)
         {
             return;
         }
@@ -310,10 +383,14 @@ internal static partial class AccessQueryGuard
     {
         var attributes = types.SelectMany(t => t.AllAttributes.Values)
             .Concat(ckCacheService.GetCkRecords(tenantId).SelectMany(r => r.AllAttributes.Values)).ToList();
+        // Hidden names by access only: a withheld value is matched as a container.member pair instead (its name, Value,
+        // is too common for the by-name fallback).
         return new HiddenNameSet(
-            attributes.Where(IsHidden).Select(a => a.AttributeName).ToHashSet(StringComparer.Ordinal),
+            attributes.Where(a => !AttributeAccess.IsExposedInOutput(a.Access)).Select(a => a.AttributeName)
+                .ToHashSet(StringComparer.Ordinal),
             attributes.Where(a => a.ValueType == AttributeValueTypesDto.Secret).Select(a => a.AttributeName)
-                .ToHashSet(StringComparer.Ordinal));
+                .ToHashSet(StringComparer.Ordinal),
+            WithheldPaths(ckCacheService, tenantId, attributes));
     }
 
     /// <summary>
@@ -431,9 +508,51 @@ internal static partial class AccessQueryGuard
         return name.Split('[')[0].ToPascalCase();
     }
 
-    private sealed class HiddenNameSet(IReadOnlySet<string> hidden, IReadOnlySet<string> secret)
+    /// <summary>
+    ///     <c>Container.Member</c> (PascalCase) for every record-valued attribute whose record has a withheld member
+    ///     (<c>ClientSecrets.Value</c>, <c>ApiSecrets.Value</c>, <c>UserTokens.Value</c>), and the container names
+    ///     themselves (a path that ends on the whole record reaches the value).
+    /// </summary>
+    private static WithheldPathSet WithheldPaths(ICkCacheService ckCacheService, string tenantId,
+        IEnumerable<CkTypeAttributeGraph> attributes)
+    {
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var containers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in attributes)
+        {
+            if (attribute.ValueCkRecordId == null ||
+                !ckCacheService.TryGetCkRecord(tenantId, attribute.ValueCkRecordId, out var record) || record == null)
+            {
+                continue;
+            }
+
+            foreach (var member in record.AllAttributes.Values.Where(m => m.IsWithheldValue))
+            {
+                paths.Add($"{attribute.AttributeName}.{member.AttributeName}");
+            }
+
+            if (RecordReachesWithheld(ckCacheService, tenantId, attribute.ValueCkRecordId, []))
+            {
+                containers.Add(attribute.AttributeName);
+            }
+        }
+
+        return new WithheldPathSet(paths, containers);
+    }
+
+    /// <summary>The withheld <c>Container.Member</c> pairs and the containers that reach a withheld value.</summary>
+    private sealed class WithheldPathSet(IReadOnlySet<string> pairs, IReadOnlySet<string> containers)
+    {
+        public int Count => pairs.Count + Containers.Count;
+        public IReadOnlySet<string> Containers { get; } = containers;
+        public bool Contains(string pair) => pairs.Contains(pair);
+    }
+
+    private sealed class HiddenNameSet(IReadOnlySet<string> hidden, IReadOnlySet<string> secret,
+        WithheldPathSet withheldPaths)
     {
         public IReadOnlySet<string> Hidden { get; } = hidden;
         public IReadOnlySet<string> Secret { get; } = secret;
+        public WithheldPathSet WithheldPaths { get; } = withheldPaths;
     }
 }

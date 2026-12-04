@@ -104,7 +104,8 @@ internal sealed class RtRecordDtoType : ObjectGraphType<RtRecordDto>
             rtRecordDto.Attributes = UnknownCkTypeAttributeProjection.Project(rtRecord, recordFilter,
                 nested => CreateRtRecordDtoWithAttributes(ckCacheService, protector, tenantId, nested, false,
                     filterAttributeNames, logger),
-                protector, name => AccessQueryGuard.IsHiddenName(ckCacheService, tenantId, name));
+                protector, name => AccessQueryGuard.IsHiddenName(ckCacheService, tenantId, name) ||
+                                   AccessQueryGuard.IsWithheldMemberOfUnknownRecord(rtRecord.CkRecordId, name));
             return rtRecordDto;
         }
         else
