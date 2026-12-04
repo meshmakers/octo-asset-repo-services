@@ -53,10 +53,13 @@ when none is left). A type of another model derived from a guarded type is refus
 model-validation code instead of `CommunicationManagementRequired` (the engine message names the refused type only).
 **Difference to the former guard:** the key is read once at start (the former guard read it on every write); a change
 needs a restart of the asset repository. It is a
-staging step: **remove the lower bound once every cluster sets `DataPermissions:DefaultWriters:TypeRolesMode=Enforce`
-for the asset repository, the MCP service, the mesh adapter and the bot service** (the engine key then decides alone; the
-communication controller keeps reading `CommunicationWriteAuthorization:Mode` for its REST endpoints). Both keys are read
-once at start; a change needs a restart.
+staging step (its removal is tracked in AB#9354); the communication controller keeps reading
+`CommunicationWriteAuthorization:Mode` for its REST endpoints. Both keys are read once at start; a change needs a restart.
+
+**The lower bound arms only the asset repository's own writes** (GraphQL, and REST endpoints that write in this
+process). REST `ImportRt` only queues a job: the import runs in the bot service. MCP and the mesh adapter are hosts of
+their own as well. Each of them enforces the type writer sets only when its own configuration sets
+`DataPermissions:DefaultWriters:TypeRolesMode=Enforce`; the old key does not reach them.
 
 - **AuditOnly**: the write goes ahead. The engine logs one warning per type and operation of each write call
   (`Default writer rule (AuditOnly, not blocked): subject '<sub or client>' (<kind>, roles: ...) performed 'update' on
@@ -65,8 +68,8 @@ once at start; a change needs a restart.
   `DataPermissions.DefaultWriteViolation`. These lines are the caller inventory a cluster is switched from.
 - **Enforce**: nothing of the change set is written. Engine message 179; GraphQL answers it with
   `extensions.code` = `CommunicationManagementRequired` (the same code as the communication controller's REST 403) and
-  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. REST `ImportRt`
-  fails the whole file with the same message.
+  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. An `ImportRt` job
+  fails the whole file with the same message when the bot service runs `TypeRolesMode=Enforce`.
 
 ## Metric
 

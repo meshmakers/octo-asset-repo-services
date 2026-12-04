@@ -60,7 +60,7 @@ public class CommunicationWriteAuthorizationTests
         }
     }
 
-    // Odin's check: the lower bound arms only the communication entries, never another entry an operator configured.
+    // The lower bound arms only the communication entries, never another entry an operator configured.
     [Fact]
     public void LegacyEnforce_LeavesAnOperatorsOtherEntryInItsOwnMode()
     {
