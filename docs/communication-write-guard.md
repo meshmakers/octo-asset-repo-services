@@ -4,8 +4,10 @@ Writes of the `System.Communication` types that decide **what a deploy installs 
 `CommunicationManagement` or `TenantManagement` in the tenant. This is a rule of the **engine**: the default
 writer rule's per-type replacement writer sets (engine `docs/data-permissions.md`, "Replacement writer sets per type",
 `RtDefaultWritePolicy.RolesByType`). The asset repository's own GraphQL guard (`CommunicationWriteRoleGuard`)
-is removed; the engine rule covers every write path with one decision: generic and typed GraphQL mutations, query-row
-mutations, REST `ImportRt`, the MCP CRUD tools and mesh-adapter pipelines. Source of the asset repository's remaining
+is removed; the engine rule judges every write path with one decision: generic and typed GraphQL mutations, query-row
+mutations, REST `ImportRt`, the MCP CRUD tools and mesh-adapter pipelines. It **refuses** only in a host whose
+configuration sets `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (default `AuditOnly`: logged, not refused);
+`ImportRt` runs in the bot service, MCP and the mesh adapter are hosts of their own (see "Mode"). Source of the asset repository's remaining
 part: `src/AssetRepositoryServices/GraphQL/Utils/CommunicationWriteAuthorization.cs`.
 
 ## Invariant
@@ -55,9 +57,8 @@ warning at start that names the type key (`The configured writer set of <type> h
 nor TenantManagement ...`). A type of another model derived from a guarded type is refused just the same, but answers the generic
 model-validation code instead of `CommunicationManagementRequired` (the engine message names the refused type only).
 **Difference to the former guard:** the key is read once at start (the former guard read it on every write); a change
-needs a restart of the asset repository. It is a
-staging step (its removal is tracked in AB#9354); the communication controller keeps reading
-`CommunicationWriteAuthorization:Mode` for its REST endpoints. Both keys are read once at start; a change needs a restart.
+needs a restart of the asset repository. The communication controller keeps reading
+`CommunicationWriteAuthorization:Mode` for its REST endpoints.
 
 **The lower bound arms only the asset repository's own writes** (GraphQL, and REST endpoints that write in this
 process). REST `ImportRt` only queues a job: the import runs in the bot service. MCP and the mesh adapter are hosts of
