@@ -47,9 +47,12 @@ The second key is the former guard's key, shared with the communication controll
 bound** in the asset repository so that a cluster that armed the former guard keeps the GraphQL writes armed exactly as
 before: it sets `TypeRolesModeByType` of the four communication entries to `Enforce` (not the global `TypeRolesMode`, so
 another `RolesByType` entry an operator stages keeps its own mode; an operator's mode entry for one of the four types, in
-any key spelling, gives way) and bounds their writer sets by `CommunicationManagement`, `TenantManagement`: a missing
-entry gets both roles, an operator's stricter entry is kept, a wider one is cut to its roles inside that set (or to both
-when none is left). A type of another model derived from a guarded type is refused just the same, but answers the generic
+any key spelling, gives way) and bounds their writer sets by `CommunicationManagement`, `TenantManagement` the way the
+former guard and the engine rule did together, as an intersection that only narrows: an entry the operator did not
+configure gets both roles; a configured entry keeps only its roles inside that set. So an empty entry stays empty, and
+an entry with neither role becomes empty: no non-system caller may write that type, and the asset repository logs one
+warning at start that names the type key (`The configured writer set of <type> holds neither CommunicationManagement
+nor TenantManagement ...`). A type of another model derived from a guarded type is refused just the same, but answers the generic
 model-validation code instead of `CommunicationManagementRequired` (the engine message names the refused type only).
 **Difference to the former guard:** the key is read once at start (the former guard read it on every write); a change
 needs a restart of the asset repository. It is a

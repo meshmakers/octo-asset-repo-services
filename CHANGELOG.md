@@ -8,8 +8,9 @@
   HelmRepositoryConfiguration and ServiceAccountConfiguration on every path, so REST `ImportRt`, MCP and pipelines are
   covered too (a `DataModelManagement` holder could still write workloads through `ImportRt`). Mode
   `DataPermissions:DefaultWriters:TypeRolesMode` (default `AuditOnly`); `CommunicationWriteAuthorization:Mode=Enforce`
-  (or an invalid value) stays a lower bound that enforces the four communication entries (only those, with
-  exactly the former guard's roles), so a cluster that armed the guard keeps the asset repository's own writes armed (read at start now: a change
+  (or an invalid value) stays a lower bound that enforces the four communication entries (only those; their writer
+  sets become the intersection of the operator's entry with the former guard's roles, an entry left out gets both, an
+  entry with neither becomes empty and is named in a start-up warning), so a cluster that armed the guard keeps the asset repository's own writes armed (read at start now: a change
   needs a restart). The lower bound arms only the asset repository: `ImportRt` runs in the bot service, and MCP and the
   mesh adapter are hosts of their own, so each of them needs `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` in
   its own configuration. The refusal keeps the GraphQL code `CommunicationManagementRequired`, with engine message 179

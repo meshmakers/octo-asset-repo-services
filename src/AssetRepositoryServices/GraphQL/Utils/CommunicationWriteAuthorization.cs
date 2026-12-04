@@ -51,12 +51,22 @@ internal static class CommunicationWriteAuthorization
             .PostConfigure<IServiceProvider>((options, serviceProvider) =>
             {
                 var configured = serviceProvider.GetService<IConfiguration>()?[ModeConfigurationKey];
-                if (ApplyLowerBound(options, configured))
+                var emptied = new List<string>();
+                var invalid = ApplyLowerBound(options, configured, emptied);
+                var logger = serviceProvider.GetService<ILoggerFactory>()
+                    ?.CreateLogger(typeof(CommunicationWriteAuthorization));
+                if (invalid)
                 {
-                    serviceProvider.GetService<ILoggerFactory>()?.CreateLogger(typeof(CommunicationWriteAuthorization))
-                        .LogWarning(
-                            "Invalid {Key} value (expected LogOnly or Enforce); the writer sets of the deploy-deciding communication types are enforced (fail closed)",
-                            ModeConfigurationKey);
+                    logger?.LogWarning(
+                        "Invalid {Key} value (expected LogOnly or Enforce); the writer sets of the deploy-deciding communication types are enforced (fail closed)",
+                        ModeConfigurationKey);
+                }
+
+                foreach (var typeKey in emptied)
+                {
+                    logger?.LogWarning(
+                        "The configured writer set of {TypeKey} holds neither CommunicationManagement nor TenantManagement; with {Key} armed no non-system caller may write that type",
+                        typeKey, ModeConfigurationKey);
                 }
             });
         return services;
@@ -68,13 +78,15 @@ internal static class CommunicationWriteAuthorization
     ///     <see cref="RtDefaultWritePolicy.DefaultRolesByType" /> to Enforce in
     ///     <see cref="RtDefaultWriteOptions.TypeRolesModeByType" /> (an operator's mode entry for the type, in any key
     ///     spelling, gives way), and bounds their writer sets by the former guard's (CommunicationManagement,
-    ///     TenantManagement): a missing entry gets that set, an operator's stricter entry (a subset) is kept, an entry
-    ///     with any other role is cut to its roles inside that set, or to the whole set when none is left. Other entries
-    ///     keep
-    ///     <see cref="RtDefaultWriteOptions.TypeRolesMode" />. <c>LogOnly</c> and unset change nothing. Returns true when
-    ///     the value was invalid, for the caller's warning.
+    ///     TenantManagement) as the former guard and the engine rule did together: an entry the operator did not
+    ///     configure gets that set; a configured entry becomes the intersection of its roles with that set, so an empty
+    ///     entry stays empty and an entry without CommunicationManagement or TenantManagement becomes empty (no non-system
+    ///     writer; its type key is added to <paramref name="emptiedTypeKeys" /> for the caller's warning). The bound only
+    ///     narrows, never widens. Other entries keep <see cref="RtDefaultWriteOptions.TypeRolesMode" />. <c>LogOnly</c>
+    ///     and unset change nothing. Returns true when the value was invalid, for the caller's warning.
     /// </summary>
-    internal static bool ApplyLowerBound(RtDefaultWriteOptions options, string? configuredMode)
+    internal static bool ApplyLowerBound(RtDefaultWriteOptions options, string? configuredMode,
+        ICollection<string>? emptiedTypeKeys = null)
     {
         if (string.IsNullOrWhiteSpace(configuredMode) ||
             string.Equals(configuredMode.Trim(), "LogOnly", StringComparison.OrdinalIgnoreCase))
@@ -98,16 +110,29 @@ internal static class CommunicationWriteAuthorization
                 continue; // the engine's default entries apply
             }
 
+            var entryConfigured = false;
             var configuredRoles = new List<string>();
             foreach (var configured in options.RolesByType.Keys.Where(k => SameType(k, key)).ToList())
             {
+                entryConfigured = true;
                 configuredRoles.AddRange(options.RolesByType[configured] ?? []);
                 options.RolesByType.Remove(configured);
             }
 
-            // A lower bound never widens: keep an operator's stricter set, cut a wider one to the former guard's roles.
+            if (!entryConfigured)
+            {
+                options.RolesByType[key] = roles.ToArray();
+                continue;
+            }
+
+            // A lower bound never widens: the former guard and the engine rule both had to admit the caller, so the
+            // effective set is the intersection; an empty one admits no non-system writer (the engine's reading).
             var bounded = configuredRoles.Where(roles.Contains).Distinct(StringComparer.Ordinal).ToArray();
-            options.RolesByType[key] = bounded.Length > 0 ? bounded : roles.ToArray();
+            options.RolesByType[key] = bounded;
+            if (bounded.Length == 0 && configuredRoles.Count > 0)
+            {
+                emptiedTypeKeys?.Add(key);
+            }
         }
 
         return !string.Equals(configuredMode.Trim(), "Enforce", StringComparison.OrdinalIgnoreCase);
