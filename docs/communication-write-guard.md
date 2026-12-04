@@ -1,9 +1,9 @@
 # Communication write guard
 
 Writes of the `System.Communication` types that decide **what a deploy installs or where it goes** need
-`CommunicationManagement` or `TenantManagement` in the tenant. Since AB#10487 this is a rule of the **engine**: the default
+`CommunicationManagement` or `TenantManagement` in the tenant. This is a rule of the **engine**: the default
 writer rule's per-type replacement writer sets (engine `docs/data-permissions.md`, "Replacement writer sets per type",
-`RtDefaultWritePolicy.RolesByType`). The asset repository's own GraphQL guard (`CommunicationWriteRoleGuard`, AB#10464)
+`RtDefaultWritePolicy.RolesByType`). The asset repository's own GraphQL guard (`CommunicationWriteRoleGuard`)
 is removed; the engine rule covers every write path with one decision: generic and typed GraphQL mutations, query-row
 mutations, REST `ImportRt`, the MCP CRUD tools and mesh-adapter pipelines. Source of the asset repository's remaining
 part: `src/AssetRepositoryServices/GraphQL/Utils/CommunicationWriteAuthorization.cs`.
@@ -28,7 +28,7 @@ as well); a `WorkloadDeployment`-only client (the CD client) deploys through the
 
 A create is judged on the type it names; an update, a delete and each end of an association edge on the named type and
 its derived types. A write that names an unguarded sibling of the same collection root (e.g. `MqttConfiguration` with the
-rtId of a `ServiceAccountConfiguration`) is refused by the engine's stored-type invariant (AB#10489/AB#10499) like a
+rtId of a `ServiceAccountConfiguration`) is refused by the engine's stored-type invariant like a
 missing entity, so the asset repository no longer reads the stored type itself. Pipeline configuration types (MQTT, SFTP,
 SAP, ...) and runtime state types (pipeline executions, statistics, triggers, lent pools) are not listed: they decide no
 deploy and keep the broad writer set. The integration test `EveryTypeWithDeployDecidingFields_IsGuarded` fails when a new
@@ -46,8 +46,11 @@ Not judged: system sessions (blueprint seeds and installs, the communication con
 The second key is the former guard's key, shared with the communication controller's write policy. It stays a **lower
 bound** in the asset repository so that a cluster that armed the former guard keeps the GraphQL writes armed exactly as
 before: it sets `TypeRolesModeByType` of the four communication entries to `Enforce` (not the global `TypeRolesMode`, so
-another `RolesByType` entry an operator stages keeps its own mode) and sets their writer sets to exactly
-`CommunicationManagement`, `TenantManagement`, also where an operator's `RolesByType` map left them out or changed them.
+another `RolesByType` entry an operator stages keeps its own mode; an operator's mode entry for one of the four types, in
+any key spelling, gives way) and bounds their writer sets by `CommunicationManagement`, `TenantManagement`: a missing
+entry gets both roles, an operator's stricter entry is kept, a wider one is cut to its roles inside that set (or to both
+when none is left). A type of another model derived from a guarded type is refused just the same, but answers the generic
+model-validation code instead of `CommunicationManagementRequired` (the engine message names the refused type only).
 **Difference to the former guard:** the key is read once at start (the former guard read it on every write); a change
 needs a restart of the asset repository. It is a
 staging step: **remove the lower bound once every cluster sets `DataPermissions:DefaultWriters:TypeRolesMode=Enforce`
@@ -70,7 +73,7 @@ once at start; a change needs a restart.
 `octo.datapermissions.default_write.decisions` (engine meter `Meshmakers.Octo.DataPermissions`), counted for refusals and
 would-be refusals only. Labels: `outcome` (`would_deny`, `denied`), `writer_set` (`type` for this rule, `default` for the
 broad set), `operation`, `path`, `principal_kind`. Never tenant, subject, client id, type or values. It replaces the
-asset repository's `octo.communication_write.decisions` of AB#10464.
+asset repository's former `octo.communication_write.decisions`.
 
 ## How it combines with the other gates
 
@@ -100,7 +103,7 @@ legitimate caller without a writer role.
 ## Tests
 
 Engine: `DefaultWriteTypeWriterSetTests`, `DefaultWriteTypeWriterSetRepositoryTests`,
-`ImportRtModelCommandDefaultWriteTests` (179). Asset repository: `CommunicationWriteGuardGraphQlTests` (the AB#10464 abuse
+`ImportRtModelCommandDefaultWriteTests` (179). Asset repository: `CommunicationWriteGuardGraphQlTests` (the former guard's abuse
 cases, now against the engine rule), `CommunicationWriteGuardWithDefaultWriteRuleTests` (both modes Enforce,
 DataModelManagement and Development callers), `CommunicationWriteAuthorizationTests` (lower bound, error code). MCP:
 `DefaultWriterRoleLessWriteTests` (the caller's roles reach the engine unchanged).

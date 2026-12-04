@@ -66,9 +66,11 @@ internal static class CommunicationWriteAuthorization
     ///     When <paramref name="configuredMode" /> (the value of <see cref="ModeConfigurationKey" />) is <c>Enforce</c> or
     ///     not a known value (fail closed): sets the mode of the four communication entries of
     ///     <see cref="RtDefaultWritePolicy.DefaultRolesByType" /> to Enforce in
-    ///     <see cref="RtDefaultWriteOptions.TypeRolesModeByType" />, and sets their writer sets to exactly the former
-    ///     guard's (CommunicationManagement, TenantManagement), also where an operator's <c>RolesByType</c> map left
-    ///     them out or changed them (the former guard judged them whatever the configuration). Other entries keep
+    ///     <see cref="RtDefaultWriteOptions.TypeRolesModeByType" /> (an operator's mode entry for the type, in any key
+    ///     spelling, gives way), and bounds their writer sets by the former guard's (CommunicationManagement,
+    ///     TenantManagement): a missing entry gets that set, an operator's stricter entry (a subset) is kept, an entry
+    ///     with any other role is cut to its roles inside that set, or to the whole set when none is left. Other entries
+    ///     keep
     ///     <see cref="RtDefaultWriteOptions.TypeRolesMode" />. <c>LogOnly</c> and unset change nothing. Returns true when
     ///     the value was invalid, for the caller's warning.
     /// </summary>
@@ -83,17 +85,29 @@ internal static class CommunicationWriteAuthorization
         options.TypeRolesModeByType ??= new Dictionary<string, RtDefaultWriteMode>(StringComparer.Ordinal);
         foreach (var (key, roles) in RtDefaultWritePolicy.DefaultRolesByType)
         {
-            options.TypeRolesModeByType[key] = RtDefaultWriteMode.Enforce;
-            if (options.RolesByType != null)
+            // The operator's mode entry for this type, in any key spelling, gives way: the policy lets the last of
+            // several spellings win, so a left-over alias could otherwise turn the entry back to Off or AuditOnly.
+            foreach (var configured in options.TypeRolesModeByType.Keys.Where(k => SameType(k, key)).ToList())
             {
-                // Exactly the former guard's rule: the operator's entry for this type (in any key spelling) gives way.
-                foreach (var configured in options.RolesByType.Keys.Where(k => SameType(k, key)).ToList())
-                {
-                    options.RolesByType.Remove(configured);
-                }
-
-                options.RolesByType[key] = roles.ToArray();
+                options.TypeRolesModeByType.Remove(configured);
             }
+
+            options.TypeRolesModeByType[key] = RtDefaultWriteMode.Enforce;
+            if (options.RolesByType == null)
+            {
+                continue; // the engine's default entries apply
+            }
+
+            var configuredRoles = new List<string>();
+            foreach (var configured in options.RolesByType.Keys.Where(k => SameType(k, key)).ToList())
+            {
+                configuredRoles.AddRange(options.RolesByType[configured] ?? []);
+                options.RolesByType.Remove(configured);
+            }
+
+            // A lower bound never widens: keep an operator's stricter set, cut a wider one to the former guard's roles.
+            var bounded = configuredRoles.Where(roles.Contains).Distinct(StringComparer.Ordinal).ToArray();
+            options.RolesByType[key] = bounded.Length > 0 ? bounded : roles.ToArray();
         }
 
         return !string.Equals(configuredMode.Trim(), "Enforce", StringComparison.OrdinalIgnoreCase);
@@ -105,7 +119,9 @@ internal static class CommunicationWriteAuthorization
 
     /// <summary>
     ///     True when <paramref name="operationResult" /> holds the engine's refusal by a replacement writer set (message
-    ///     179) of a System.Communication type: GraphQL answers it with <see cref="RoleRequiredErrorCode" />.
+    ///     179) of a System.Communication type: GraphQL answers it with <see cref="RoleRequiredErrorCode" />. A type of
+    ///     another model that derives from a guarded type is refused just the same, but its refusal keeps the generic
+    ///     model-validation code (the message names the refused type, not its base chain).
     /// </summary>
     internal static bool IsCommunicationWriterRefusal(OperationResult operationResult) =>
         operationResult.Messages.Any(m =>

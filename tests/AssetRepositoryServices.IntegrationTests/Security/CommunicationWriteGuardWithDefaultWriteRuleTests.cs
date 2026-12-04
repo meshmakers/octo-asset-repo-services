@@ -110,7 +110,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
         (await ReadChartNameAsync()).Should().Be("legit-chart");
     }
 
-    // AB#10487 abuse case 1: a DataModelManagement holder (broad writer) cannot change a workload generically.
+    // A DataModelManagement holder (broad writer) cannot change a workload generically.
     [Fact]
     public async Task DataModelManager_IsRefusedOnAGuardedType_WithTheStableCode_AndNothingChanges()
     {

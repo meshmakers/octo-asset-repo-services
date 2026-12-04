@@ -1,5 +1,6 @@
 using FakeItEasy;
 using FluentAssertions;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.Files;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
@@ -38,6 +39,47 @@ public class DefaultWriteRuleWiringTests
 
         resolver.Should().BeOfType<FileSystemBaselineDataPermissionResolver>();
         resolver.DefaultWritePolicy!.Mode.Should().Be(expected);
+    }
+
+    /// <summary>The services as Program.cs registers them: the lower bound first, then the engine and the baseline.</summary>
+    private static IDataPermissionResolver HostResolver(Dictionary<string, string?> configuration)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(configuration).Build());
+        services.AddSingleton(A.Fake<ICkCacheService>());
+        services.AddCommunicationWriteModeLowerBound();
+        services.AddRuntimeEngine();
+        services.AddFileSystemPermissionBaseline();
+        return services.BuildServiceProvider().GetRequiredService<IDataPermissionResolver>();
+    }
+
+    // The legacy key arms the communication entries through the production wiring (options PostConfigure, the
+    // engine's resolver read once, the file system wrapper), with the engine's own mode keys unset.
+    [Theory]
+    [InlineData("Enforce")]
+    [InlineData("Enforc")]
+    public void HostWiring_LegacyKeyEnforce_EnforcesTheCommunicationEntries(string legacyMode)
+    {
+        var policy = HostResolver(new Dictionary<string, string?>
+        {
+            [CommunicationWriteAuthorization.ModeConfigurationKey] = legacyMode
+        }).DefaultWritePolicy!;
+
+        policy.TypeRolesMode.Should().Be(RtDefaultWriteMode.AuditOnly);
+        foreach (var key in RtDefaultWritePolicy.DefaultRolesByType.Keys)
+        {
+            RtDefaultWritePolicy.TryParseTypeKey(key, out var typeKey).Should().BeTrue();
+            policy.TypeRolesModeOf(typeKey).Should().Be(RtDefaultWriteMode.Enforce, key);
+        }
+    }
+
+    [Fact]
+    public void HostWiring_NoLegacyKey_KeepsTheStagedDefault()
+    {
+        var policy = HostResolver([]).DefaultWritePolicy!;
+
+        policy.TypeRolesModeOf(("System.Communication", "DeployableWorkload")).Should().Be(RtDefaultWriteMode.AuditOnly);
     }
 
     [Fact]

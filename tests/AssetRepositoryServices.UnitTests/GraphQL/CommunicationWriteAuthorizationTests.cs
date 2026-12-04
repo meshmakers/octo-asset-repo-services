@@ -92,6 +92,37 @@ public class CommunicationWriteAuthorizationTests
     }
 
     [Fact]
+    public void LegacyEnforce_AnOperatorsModeEntryInAnotherSpelling_CannotTurnTheEntryBackOff()
+    {
+        var policy = Resolve("Enforce", extra: new Dictionary<string, string?>
+        {
+            ["DataPermissions:DefaultWriters:TypeRolesModeByType:System.Communication_DeployableWorkload"] = "Off"
+        }).ToPolicy();
+
+        policy.TypeRolesModeOf(("System.Communication", "DeployableWorkload")).Should().Be(RtDefaultWriteMode.Enforce);
+        policy.TypeRolesModeByType.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public void LegacyEnforce_KeepsAnOperatorsStricterSet_NeverWidensIt()
+    {
+        var policy = Resolve("Enforce", extra: new Dictionary<string, string?>
+        {
+            ["DataPermissions:DefaultWriters:RolesByType:System.Communication_DeploymentSite:0"] = "TenantManagement",
+            ["DataPermissions:DefaultWriters:RolesByType:System.Communication/HelmRepositoryConfiguration:0"] =
+                "TenantManagement",
+            ["DataPermissions:DefaultWriters:RolesByType:System.Communication/HelmRepositoryConfiguration:1"] =
+                "DataModelManagement"
+        }).ToPolicy();
+
+        policy.RolesByType[("System.Communication", "DeploymentSite")].Should().BeEquivalentTo("TenantManagement");
+        policy.RolesByType[("System.Communication", "HelmRepositoryConfiguration")].Should()
+            .BeEquivalentTo("TenantManagement");
+        policy.RolesByType[("System.Communication", "DeployableWorkload")].Should()
+            .BeEquivalentTo("CommunicationManagement", "TenantManagement");
+    }
+
+    [Fact]
     public void WithoutTheLegacyKey_AnOperatorsMapIsKeptAsConfigured()
     {
         var policy = Resolve(null, extra: new Dictionary<string, string?>
@@ -99,7 +130,7 @@ public class CommunicationWriteAuthorizationTests
             [$"DataPermissions:DefaultWriters:RolesByType:{CustomType}:0"] = "LedgerManagement"
         }).ToPolicy();
 
-        policy.RolesByType.Should().ContainSingle();
+        policy.RolesByType.Should().HaveCount(5, "the operator's entry is merged onto the four default entries");
         policy.TypeRolesModeByType.Should().BeEmpty();
     }
 
