@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Security: no stored client or API resource secret value in GraphQL any more (AB#10520).** `clientSecrets.value` and
+  `apiSecrets.value` (`System.Identity/Secret`, unsalted SHA-256 hashes) are no longer in the output types of the typed
+  schema, are dropped from the generic projection (`runtimeEntities`, `attributes`) and from records of an unknown CK
+  record of `System.Identity`, and a filter, sort, column, aggregation, group-by or stored query path that reaches them
+  is refused with `ATTRIBUTE_NOT_QUERYABLE` (a `LIKE` filter was an oracle for the hash), also a path that ends on the
+  whole record (`clientSecrets`: a group-by on it returned the records with the value) and an entity-selector key on it. This holds for every caller and
+  role, `UserManagement` and `ClientProvisioning` included. The secret metadata (`type`, `description`,
+  `expirationDateTime`) stays readable and filterable; the input types keep `value`. Writes: a query-row write of a cell that reaches the value (`clientSecrets`,
+  `clientSecrets.value`) is now refused by the query guard (`ATTRIBUTE_NOT_WRITABLE`); generic writes of the
+  System.Identity types were already refused by their `writeAccess` (identity channel only), so no write that worked
+  before is lost. On
+  navigation paths the value is matched as `container.value` (`clientSecrets.value`), not by the common name `value`, so
+  queries of other `value` attributes are not affected. Needs the engine with `WithheldAttributeValues`. Clients that
+  selected `clientSecrets { value }` get a GraphQL validation error for that field; no first-party client does.
 - **Breaking (in Enforce): writes need a writer role, REST `Models/ImportRt` needs `DataModelManagement` or
   `TenantManagement` (AB#10093).** The engine's default writer rule judges every GraphQL mutation (typed and generic,
   association changes, CK methods): a principal without a role of the type's writer set (`TenantManagement`,
