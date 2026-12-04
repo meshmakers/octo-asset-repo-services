@@ -42,6 +42,6 @@ Compiler output of `System.Communication` 4.26.0 (octo-communication-controller-
 `origin/main` 3022595b, `src/SystemBotCkModel/ConstructionKit`), taken from the `out/` folder of a DebugL build
 (`bin/DebugL/net10.0/octo-ck-libraries/<project>/out/ck-system.communication-4.yaml`, `ck-system.bot-3.yaml`).
 `Fixtures/CommunicationWriteGuardFixture` imports both as embedded models; `Security/CommunicationWriteGuardGraphQlTests`
-runs the communication write guard against the real workload, site, repository and service-account types.
+runs the engine's per-type writer sets (default writer rule) against the real workload, site, repository and service-account types.
 Refresh them when System.Communication adds a type with deploy-deciding fields; `EveryTypeWithDeployDecidingFields_IsGuarded`
-then shows whether `CommunicationWriteRoleGuard.GuardedTypes` covers it.
+then shows whether the engine's `RtDefaultWritePolicy.DefaultRolesByType` covers it.

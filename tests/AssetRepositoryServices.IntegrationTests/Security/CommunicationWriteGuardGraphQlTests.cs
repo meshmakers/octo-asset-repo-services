@@ -7,6 +7,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Collectio
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
+using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 using Xunit;
@@ -137,7 +138,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
                 new { target = new { rtId = _attackerRepositoryRtId, ckTypeId = HelmRepositoryType }, modOption = "CREATE" }
             })));
         // the repository itself (an attribute of the association's target type); an edge from an unguarded origin to a
-        // guarded target is covered by CommunicationWriteRoleGuardStoredTypeTests.AnEdgeToAGuardedTarget_IsRefusedAtTheTargetEnd
+        // guarded target is covered by the engine test DefaultWriteTypeWriterSetTests.AssociationToAGuardedEnd_IsRefused
         AssertRefused(await UpdateAsync(RoleLessClient(), HelmRepositoryType, _attackerRepositoryRtId,
             ("repositoryUrl", "https://attacker.example.invalid/charts/")));
 
@@ -312,6 +313,9 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     // ---- sibling types: the engine writes by id in the collection root, whatever type the caller names ----
 
     // Abuse case: delete an Application by naming the unguarded Pipeline, which lives in the same collection.
+    // Since the per-type writer sets live in the engine, the engine's stored-type invariant refuses such a write
+    // before any writer set is judged: the answer is the one of a missing rtId (the former guard answered
+    // CommunicationManagementRequired here, which told the caller that the id exists as a guarded type).
     [Fact]
     public async Task SiblingType_DeleteOfAnApplicationNamedAsPipeline_IsRefused()
     {
@@ -319,10 +323,13 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
 
         foreach (var caller in new[] { RoleLessClient(), UserWithoutCommunicationRole() })
         {
-            AssertRefused(await _fixture.ExecuteGraphQlAsync(DeleteMutation, Serialize(new
-            {
-                entities = new[] { new { rtId = _applicationRtId, ckTypeId = PipelineType } }
-            }), caller));
+            async Task<string> DeleteAnswerAsync(string rtId) => Normalize(await _fixture.ExecuteGraphQlAsync(
+                DeleteMutation, Serialize(new { entities = new[] { new { rtId, ckTypeId = PipelineType } } }),
+                caller), rtId);
+
+            var missing = await DeleteAnswerAsync(OctoObjectId.GenerateNewId().ToString());
+            missing.Should().NotEndWith("errors: ", "the missing rtId must be refused");
+            (await DeleteAnswerAsync(_applicationRtId)).Should().Be(missing);
         }
 
         (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
@@ -334,11 +341,23 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     public async Task SiblingType_UpdateOfAGuardedConfigurationNamedAsMqtt_IsRefused()
     {
         _fixture.SetMode("Enforce");
+        var missingRtId = OctoObjectId.GenerateNewId().ToString();
 
-        AssertRefused(await UpdateAsync(UserWithoutCommunicationRole(), MqttType, _serviceAccountRtId,
-            ("host", "attacker.example.invalid")));
-        AssertRefused(await UpdateAsync(RoleLessClient(), MqttType, _legitRepositoryRtId,
-            ("host", "attacker.example.invalid")));
+        foreach (var (caller, rtId) in new[]
+                 {
+                     (UserWithoutCommunicationRole(), _serviceAccountRtId), (RoleLessClient(), _legitRepositoryRtId)
+                 })
+        {
+            // Refused like a missing entity (engine stored-type invariant), nothing written.
+            var missing = Normalize(await UpdateAsync(caller, MqttType, missingRtId,
+                ("host", "attacker.example.invalid")), missingRtId);
+            missing.Should().NotEndWith("errors: ", "the missing rtId must be refused");
+            Normalize(await UpdateAsync(caller, MqttType, rtId, ("host", "attacker.example.invalid")), rtId)
+                .Should().Be(missing);
+        }
+
+        (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "repositoryUrl"))
+            .Should().Be("https://charts.example.invalid/legit/");
 
         (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
             .Should().Be("https://identity.example.invalid/");
@@ -355,7 +374,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             ("host", "broker2.example.invalid"));
 
         (result.Errors ?? []).Select(e => e.Code).Should()
-            .NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
+            .NotContain(CommunicationWriteAuthorization.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
     }
 
     // ---- the engine's stored-type invariant through GraphQL, independent of this guard ----
@@ -453,10 +472,12 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
 
         AssertAllowed(await UpdateAsync(RoleLessClient(), ApplicationType, _applicationRtId, ("chartName", "logonly-chart")));
 
+        // The engine's AuditOnly survey line (default writer rule, type writer set) is the caller inventory.
         LogsSince(logStart).Should().Contain(l =>
-            l.Contains("would be refused") && l.Contains("probe-noroles") && l.Contains(ApplicationType));
-        LogsSince(logStart).Where(l => l.Contains("would be refused")).Should()
-            .NotContain(l => l.Contains("logonly-chart"), "the guard's line names no entity value");
+            l.Contains("AuditOnly, not blocked") && l.Contains("probe-noroles") && l.Contains(ApplicationType) &&
+            l.Contains("type writer set"));
+        LogsSince(logStart).Where(l => l.Contains("AuditOnly, not blocked")).Should()
+            .NotContain(l => l.Contains("logonly-chart"), "the survey line names no entity value");
     }
 
     [Fact]
@@ -481,7 +502,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             }
         }), RoleLessClient());
 
-        result.Errors?.Select(e => e.Code).Should().NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode);
+        result.Errors?.Select(e => e.Code).Should().NotContain(CommunicationWriteAuthorization.RoleRequiredErrorCode);
     }
 
     // ---- drift: every type that carries what a deploy installs is guarded ----
@@ -504,17 +525,37 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             .ToList();
 
         types.Should().NotBeEmpty();
+        var policy = new RtDefaultWriteOptions().ToPolicy();
         types.Select(t => t.CkTypeId.ToRtCkId()).Should().OnlyContain(id =>
-            CommunicationWriteRoleGuard.IsGuarded(ckCache, tenantId, id, true),
-            "a new type with deploy-deciding fields must be listed in CommunicationWriteRoleGuard.GuardedTypes or " +
-            "derive from a listed type");
+            policy.ReplacementRolesOf(SelfAndBase(ckCache, tenantId, id)).Count > 0,
+            "a new type with deploy-deciding fields must be listed in the engine's " +
+            "RtDefaultWritePolicy.DefaultRolesByType or derive from a listed type");
         // every concrete workload type of the model is covered
         types.Select(t => "System.Communication/" + t.CkTypeId.ToRtCkId().ElementId.Name).Should().Contain(
             [ApplicationType, AdapterType, "System.Communication/AdapterPool", HelmRepositoryType, ServiceAccountType,
                 DeploymentSiteType]);
         // a later element version of a listed type stays guarded, even before the tenant knows it
-        CommunicationWriteRoleGuard.IsGuarded(ckCache, tenantId,
-            new RtCkId<CkTypeId>("System.Communication/DeployableWorkload-2"), true).Should().BeTrue();
+        policy.ReplacementRolesOf(SelfAndBase(ckCache, tenantId,
+            new RtCkId<CkTypeId>("System.Communication/DeployableWorkload-2"))).Should().NotBeEmpty();
+    }
+
+    /// <summary>(model, type name) of a type and its base types, the type first.</summary>
+    private static IEnumerable<(string, string)> SelfAndBase(ICkCacheService ckCache, string tenantId,
+        RtCkId<CkTypeId> id)
+    {
+        yield return (id.ModelId, id.ElementId.Name);
+        if (!ckCache.TryGetRtCkType(tenantId, id, out var graph) || graph == null)
+        {
+            yield break;
+        }
+
+        var baseId = graph.DerivedFromCkTypeId;
+        while (baseId != null)
+        {
+            var rt = baseId.ToRtCkId();
+            yield return (rt.ModelId, rt.ElementId.Name);
+            baseId = ckCache.TryGetCkType(tenantId, baseId, out var baseGraph) ? baseGraph?.DerivedFromCkTypeId : null;
+        }
     }
 
     // ---- helpers ----
@@ -576,7 +617,7 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     {
         var json = _fixture.SerializeGraphQl(result);
         result.Errors.Should().NotBeNullOrEmpty(json);
-        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, json);
+        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteAuthorization.RoleRequiredErrorCode, json);
         result.Errors!.Select(e => e.Message).Should().OnlyContain(m => !m.Contains("Internal"), json);
     }
 

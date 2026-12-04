@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security: the engine's per-type writer sets replace the communication write guard (AB#10487).** The GraphQL-only
+  `CommunicationWriteRoleGuard` (AB#10464) is removed; the engine's default writer rule now requires
+  `CommunicationManagement` or `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite,
+  HelmRepositoryConfiguration and ServiceAccountConfiguration on every path, so REST `ImportRt`, MCP and pipelines are
+  covered too (a `DataModelManagement` holder could still write workloads through `ImportRt`). Mode
+  `DataPermissions:DefaultWriters:TypeRolesMode` (default `AuditOnly`); `CommunicationWriteAuthorization:Mode=Enforce`
+  (or an invalid value) stays a lower bound that enforces the four communication entries (only those, with
+  exactly the former guard's roles), so a cluster that armed the guard stays armed (read at start now: a change needs
+  a restart). The refusal keeps the GraphQL code `CommunicationManagementRequired`, with engine message 179
+  in the details. The metric `octo.communication_write.decisions` is replaced by the engine's
+  `octo.datapermissions.default_write.decisions` (`writer_set="type"`). Details: `docs/communication-write-guard.md`.
+
 - **Breaking (in Enforce): writes need a writer role, REST `Models/ImportRt` needs `DataModelManagement` or
   `TenantManagement` (AB#10093).** The engine's default writer rule judges every GraphQL mutation (typed and generic,
   association changes, CK methods): a principal without a role of the type's writer set (`TenantManagement`,
