@@ -358,6 +358,74 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
             .NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, _fixture.SerializeGraphQl(result));
     }
 
+    // ---- the engine's stored-type invariant through GraphQL, independent of this guard ----
+
+    // With the communication guard only logging, a caller that names an unguarded sibling with the rtId of a guarded
+    // configuration or workload is refused by the engine like a missing entity - the same errors (and no data) as for
+    // an rtId that exists nowhere - and nothing is written. The same caller still writes the sibling's own entity.
+    [Fact]
+    public async Task StoredTypeInvariant_GuardOnlyLogging_SiblingNamedWrites_AreAnsweredLikeAMissingEntity()
+    {
+        _fixture.SetMode(null); // LogOnly: the guard lets the write pass, the engine decides.
+        var missingRtId = OctoObjectId.GenerateNewId().ToString();
+        var serviceAccountChanged = await ReadChangedAsync(ServiceAccountType, _serviceAccountRtId);
+        var repositoryChanged = await ReadChangedAsync(HelmRepositoryType, _legitRepositoryRtId);
+        serviceAccountChanged.Should().NotBeNullOrEmpty();
+        repositoryChanged.Should().NotBeNullOrEmpty();
+
+        // Any write that got through would move the change timestamp of the stored record.
+        async Task<string> UpdateAnswerAsync(string rtId) => Normalize(await UpdateAsync(RoleLessClient(), MqttType,
+            rtId, ("name", "rewritten-through-the-sibling"), ("host", "attacker.example.invalid")), rtId);
+
+        async Task<string> DeleteAnswerAsync(string rtId) => Normalize(await _fixture.ExecuteGraphQlAsync(
+            DeleteMutation, Serialize(new { entities = new[] { new { rtId, ckTypeId = PipelineType } } }),
+            RoleLessClient()), rtId);
+
+        var updateOfTheServiceAccount = await UpdateAnswerAsync(_serviceAccountRtId);
+        var updateOfTheRepository = await UpdateAnswerAsync(_legitRepositoryRtId);
+        var updateOfAMissingRtId = await UpdateAnswerAsync(missingRtId);
+        var deleteOfTheApplication = await DeleteAnswerAsync(_applicationRtId);
+        var deleteOfAMissingRtId = await DeleteAnswerAsync(missingRtId);
+
+        updateOfAMissingRtId.Should().NotEndWith("errors: ", "the missing rtId must be refused");
+        updateOfTheServiceAccount.Should().Be(updateOfAMissingRtId);
+        updateOfTheRepository.Should().Be(updateOfAMissingRtId);
+        deleteOfAMissingRtId.Should().NotEndWith("errors: ", "the missing rtId must be refused");
+        deleteOfTheApplication.Should().Be(deleteOfAMissingRtId);
+        (await ReadChangedAsync(ServiceAccountType, _serviceAccountRtId)).Should().Be(serviceAccountChanged);
+        (await ReadAsync(ServiceAccountType, _serviceAccountRtId, "issuerUri"))
+            .Should().Be("https://identity.example.invalid/");
+        (await ReadChangedAsync(HelmRepositoryType, _legitRepositoryRtId)).Should().Be(repositoryChanged);
+        (await ReadAsync(HelmRepositoryType, _legitRepositoryRtId, "repositoryUrl"))
+            .Should().Be("https://charts.example.invalid/legit/");
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+
+        // Control: nothing refuses this caller in general - the same update of an entity stored as the sibling passes.
+        // It also shows that a write moves the change timestamp the assertions above rely on.
+        var mqttChanged = await ReadChangedAsync(MqttType, _mqttRtId);
+        AssertAllowed(await UpdateAsync(RoleLessClient(), MqttType, _mqttRtId, ("name", "renamed-by-the-caller"),
+            ("host", "broker-of-the-caller.example.invalid")));
+        (await ReadAsync(MqttType, _mqttRtId, "host")).Should().Be("broker-of-the-caller.example.invalid");
+        (await ReadChangedAsync(MqttType, _mqttRtId)).Should().NotBe(mqttChanged);
+    }
+
+    /// <summary>The change timestamp of a stored record, read as the tenant manager.</summary>
+    private async Task<string?> ReadChangedAsync(string ckTypeId, string rtId)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { runtimeEntities(ckId: "{{ckTypeId}}", rtIds: ["{{rtId}}"]) { items { rtChangedDateTime } } } }
+            """, user: TenantManager());
+        result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
+        // Full precision (round-trip format): a culture-formatted date would drop the sub-second part.
+        return JObject.Parse(_fixture.SerializeGraphQl(result))
+            .SelectToken("data.runtime.runtimeEntities.items[0].rtChangedDateTime")?.Value<DateTime>().ToString("O");
+    }
+
+    /// <summary>The data and the errors (code and message) of a result, the rtId replaced.</summary>
+    private string Normalize(ExecutionResult result, string rtId) =>
+        $"data: {_fixture.SerializeGraphQl(new ExecutionResult { Data = result.Data }).Replace(rtId, "<rtId>")} " +
+        $"errors: {string.Join(" | ", (result.Errors ?? []).Select(e => $"{e.Code}: {e.Message.Replace(rtId, "<rtId>")}"))}";
+
     // ---- octo-cli SetWorkloadResources / MCP WorkloadResourcesAccess: a clear code, no 500 ----
 
     [Fact]
