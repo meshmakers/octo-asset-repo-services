@@ -19,7 +19,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     AB#10520 (option B): the stored client and API resource secret values (<c>System.Identity/Value</c> in the records
+///     Option B of the identity read hardening: the stored client and API resource secret values (<c>System.Identity/Value</c> in the records
 ///     <c>Secret</c> and <c>UserToken</c>) never leave the asset repository, whatever the caller's roles: not in the typed
 ///     schema, not in the generic projection, not as a filter, sort or column path (an oracle for the hash). The
 ///     metadata (type, description, expiration) stays readable, the input types keep the field (writes are unchanged),
@@ -152,7 +152,8 @@ public class WithheldCredentialValueTests
     [InlineData("ClientSecrets.Value", true)]
     [InlineData("clientSecrets[0].value", true)]
     [InlineData("clientSecrets.type", false)]
-    [InlineData("clientSecrets", false)]
+    [InlineData("clientSecrets", true)]
+    [InlineData("clientSecrets[0]", true)]
     [InlineData("clientId", false)]
     public void PathOnTheClient_RefusesOnlyTheValue(string path, bool hidden)
     {
@@ -163,6 +164,10 @@ public class WithheldCredentialValueTests
     [InlineData("owner->clientSecrets.value", true)]
     [InlineData("owner.systemIdentityClient->clientSecrets.value", true)]
     [InlineData("owner->clientSecrets.type", false)]
+    [InlineData("owner->clientSecrets", true)]
+    [InlineData("nav.systemIdentityClient[clientSecrets.value=AQ]->clientId", true)]
+    [InlineData("nav.systemIdentityClient[clientSecrets=AQ]->clientId", true)]
+    [InlineData("nav.systemIdentityClient[clientId=x]->clientId", false)]
     [InlineData("owner->value", false)]
     [InlineData("settings->configuration.value", false)]
     public void NavigationPath_IsMatchedAsContainerAndMember_NotByTheCommonName(string path, bool hidden)
@@ -200,6 +205,25 @@ public class WithheldCredentialValueTests
         column.Should().Throw<HiddenAttributeAccessException>();
         metadata.Should().NotThrow();
         unrelated.Should().NotThrow();
+    }
+
+
+    /// <summary>
+    ///     A group-by, sort, column or aggregation on the whole record would return or compare the stored value with it:
+    ///     a path that ends on a record that holds a withheld value is refused for every operation.
+    /// </summary>
+    [Fact]
+    public void WholeRecordPaths_AreRefused_ForSortAndColumns()
+    {
+        var sort = () => AccessQueryGuard.EnsureQueryOptionsAllowed(_cache, TenantId, ClientTypeId,
+            RtEntityQueryOptions.Create().SortOrder("clientSecrets", SortOrders.Ascending));
+        var column = () => AccessQueryGuard.EnsureColumnPathsAllowed(_cache, TenantId, ClientTypeId, ["clientSecrets"]);
+        var filter = () => AccessQueryGuard.EnsureQueryOptionsAllowed(_cache, TenantId, ClientTypeId,
+            RtEntityQueryOptions.Create().FieldFilter("clientSecrets", FieldFilterOperator.IsNotNull, "x"));
+
+        sort.Should().Throw<HiddenAttributeAccessException>();
+        column.Should().Throw<HiddenAttributeAccessException>();
+        filter.Should().Throw<HiddenAttributeAccessException>();
     }
 
     [Fact]

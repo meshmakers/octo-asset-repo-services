@@ -34,7 +34,7 @@ internal class OctoBuilder<TSourceType>(
     {
         // CK v2 (AB#5668): the single chokepoint for attribute fields of entity, interface, input, update and
         // record types. Hidden attributes never appear in GraphQL; MethodOnly attributes are readable but not part
-        // of the generic input types. AB#10520: a withheld value (WithheldAttributeValues, the stored client and API
+        // of the generic input types. A withheld value (WithheldAttributeValues, the stored client and API
         // resource secret values) is left out of the output types only; the input types keep it (writes are unchanged).
         if (!AttributeAccess.IsExposedInOutput(typeAttributeGraph.Access) ||
             (!isInputType && !typeAttributeGraph.IsExposedInOutput) ||

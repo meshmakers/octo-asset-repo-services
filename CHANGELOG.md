@@ -6,7 +6,8 @@
   `apiSecrets.value` (`System.Identity/Secret`, unsalted SHA-256 hashes) are no longer in the output types of the typed
   schema, are dropped from the generic projection (`runtimeEntities`, `attributes`) and from records of an unknown CK
   record of `System.Identity`, and a filter, sort, column, aggregation, group-by or stored query path that reaches them
-  is refused with `ATTRIBUTE_NOT_QUERYABLE` (a `LIKE` filter was an oracle for the hash). This holds for every caller and
+  is refused with `ATTRIBUTE_NOT_QUERYABLE` (a `LIKE` filter was an oracle for the hash), also a path that ends on the
+  whole record (`clientSecrets`: a group-by on it returned the records with the value) and an entity-selector key on it. This holds for every caller and
   role, `UserManagement` and `ClientProvisioning` included. The secret metadata (`type`, `description`,
   `expirationDateTime`) stays readable and filterable; the input types keep `value` (writes are unchanged). On
   navigation paths the value is matched as `container.value` (`clientSecrets.value`), not by the common name `value`, so
