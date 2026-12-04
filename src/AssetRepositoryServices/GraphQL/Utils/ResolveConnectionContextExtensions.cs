@@ -184,13 +184,6 @@ internal static class ResolveConnectionContextExtensions
             context.Errors.Add(new ExecutionError(streamDataReadRoleRequired.Message, streamDataReadRoleRequired)
                 { Code = AssetRepositoryServiceConstants.StreamDataReadRoleRequiredCode });
         }
-        else if (exception is CommunicationWriteRoleRequiredException communicationWriteRoleRequired)
-        {
-            // the stable code of the communication write guard (Enforce mode); the same code as the
-            // communication controller's REST 403.
-            context.Errors.Add(new ExecutionError(communicationWriteRoleRequired.Message, communicationWriteRoleRequired)
-                { Code = CommunicationWriteRoleGuard.RoleRequiredErrorCode });
-        }
         else if (ReleasedDocumentError.TryCreateGraphQlError(exception, out var releasedDocumentError))
         {
             // Before the PersistenceException branch: the engine's released-document refusals derive from it but answer
@@ -259,14 +252,18 @@ internal static class ResolveConnectionContextExtensions
         }
         else if (exception is RuntimeRepositoryException runtimeRepositoryException)
         {
+            var operationResult = runtimeRepositoryException.OperationResult;
             var error = new ExecutionError("Execution was aborted due to an error. Please check the details.",
                 runtimeRepositoryException)
             {
-                Code = Statics.GraphQlModelValidationErrors,
+                // The engine's refusal of a deploy-deciding communication type by its replacement writer set (message
+                // 179) keeps the stable code of the communication controller's REST 403; the details name the roles.
+                Code = CommunicationWriteAuthorization.IsCommunicationWriterRefusal(operationResult)
+                    ? CommunicationWriteAuthorization.RoleRequiredErrorCode
+                    : Statics.GraphQlModelValidationErrors,
                 Extensions = new Dictionary<string, object?>()
             };
 
-            var operationResult = runtimeRepositoryException.OperationResult;
             if (operationResult.HasErrors || operationResult.HasFatalErrors)
             {
                 List<AssetRepositoryException.DetailMessage> details = new();

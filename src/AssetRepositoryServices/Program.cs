@@ -1,5 +1,6 @@
 ﻿using Meshmakers.Octo.Services.Infrastructure.DataProtection;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Configuration;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.StreamData;
@@ -112,6 +113,10 @@ try
     // OCTO_BLUEPRINTS__* environment variables instead of falling back to defaults.
     builder.Services.Configure<OctoBlueprintVariablesOptions>(options =>
         builder.Configuration.GetSection(OctoBlueprintVariablesOptions.SectionName).Bind(options));
+
+    // Deploy-deciding communication types: CommunicationWriteAuthorization:Mode=Enforce keeps the engine's per-type
+    // writer sets armed (lower bound of DataPermissions:DefaultWriters:TypeRolesMode, docs/communication-write-guard.md).
+    builder.Services.AddCommunicationWriteModeLowerBound();
 
     builder.Services.AddRuntimeEngine()
         .AddOctoAssetRepositoryServices(

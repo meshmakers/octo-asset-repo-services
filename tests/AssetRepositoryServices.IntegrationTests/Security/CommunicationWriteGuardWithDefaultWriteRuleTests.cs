@@ -19,25 +19,7 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Secur
 // ReSharper disable once ClassNeverInstantiated.Global
 public class CommunicationWriteGuardWithDefaultWriteEnforceFixture : CommunicationWriteGuardFixture
 {
-    public CommunicationWriteGuardWithDefaultWriteEnforceFixture()
-    {
-        Services.AddSingleton<IDataPermissionResolver>(new EnforcingResolver());
-    }
-
-    private sealed class EnforcingResolver : IDataPermissionResolver
-    {
-        private static readonly Task<RtDataPolicyTable> EmptyTable = Task.FromResult(new RtDataPolicyTable([]));
-
-        public RtDefaultWritePolicy? DefaultWritePolicy { get; } = new(RtDefaultWriteMode.Enforce,
-            RtDefaultWritePolicy.DefaultRoles,
-            RtDefaultWritePolicy.DefaultRolesByModel);
-
-        public Task<RtDataPolicyTable> GetPolicyTableAsync(IRuntimeRepository runtimeRepository) => EmptyTable;
-
-        public void Invalidate(string tenantId)
-        {
-        }
-    }
+    protected override RtDefaultWriteMode BroadMode => RtDefaultWriteMode.Enforce;
 }
 
 /// <summary>Own fixture instance: both guards in Enforce must not reach the other GraphQL classes.</summary>
@@ -89,6 +71,10 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
     private static ClaimsPrincipal DevelopmentUser() =>
         Token(("sub", "65f0c0ffee65f0c0ffee1050"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "Development"));
 
+    /// <summary>A default writer that models data (DataModelManagement), no communication writer.</summary>
+    private static ClaimsPrincipal DataModelManager() =>
+        Token(("sub", "65f0c0ffee65f0c0ffee1052"), ("amr", "pwd"), ("scope", "octo_api"), ("role", "DataModelManagement"));
+
     private static ClaimsPrincipal CommunicationManagerClient() =>
         Token(("client_id", "pipeline-sa-test"), ("scope", "octo_api"), ("role", "CommunicationManagement"));
 
@@ -120,7 +106,21 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
 
         var json = _fixture.SerializeGraphQl(result);
         result.Errors.Should().NotBeNullOrEmpty(json);
-        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, json);
+        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteAuthorization.RoleRequiredErrorCode, json);
+        (await ReadChartNameAsync()).Should().Be("legit-chart");
+    }
+
+    // A DataModelManagement holder (broad writer) cannot change a workload generically.
+    [Fact]
+    public async Task DataModelManager_IsRefusedOnAGuardedType_WithTheStableCode_AndNothingChanges()
+    {
+        var result = await UpdateApplicationAsync(DataModelManager(), "injected-chart");
+
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().NotBeNullOrEmpty(json);
+        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteAuthorization.RoleRequiredErrorCode, json);
+        JObject.Parse(json).SelectTokens("$..extensions.OctoDetails[*].message").Select(t => t.Value<string>())
+            .Should().Contain(d => d!.StartsWith("179:"), json);
         (await ReadChartNameAsync()).Should().Be("legit-chart");
     }
 
@@ -131,7 +131,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
 
         var json = _fixture.SerializeGraphQl(result);
         result.Errors.Should().NotBeNullOrEmpty(json);
-        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, json);
+        result.Errors!.Select(e => e.Code).Should().Contain(CommunicationWriteAuthorization.RoleRequiredErrorCode, json);
         (await ReadChartNameAsync()).Should().Be("legit-chart");
     }
 
@@ -145,7 +145,7 @@ public class CommunicationWriteGuardWithDefaultWriteRuleTests : IAsyncLifetime
 
         var json = _fixture.SerializeGraphQl(result);
         result.Errors.Should().NotBeNullOrEmpty(json);
-        result.Errors!.Select(e => e.Code).Should().NotContain(CommunicationWriteRoleGuard.RoleRequiredErrorCode, json);
+        result.Errors!.Select(e => e.Code).Should().NotContain(CommunicationWriteAuthorization.RoleRequiredErrorCode, json);
         JObject.Parse(json).SelectTokens("$..extensions.OctoDetails[*].message").Select(t => t.Value<string>())
             .Should().Contain(d => d!.StartsWith(DefaultWriteRefusedMessageNumber + ":"), json);
     }

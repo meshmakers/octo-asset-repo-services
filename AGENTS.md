@@ -65,7 +65,7 @@ expiry, latency), `docs/gateway-owned-method-handlers.md` (how to register an in
 (operator plan for switching the stream-data read gate to `Enforce` per environment),
 `docs/mutation-scope-enforce-plan.md` (operator plan for switching the GraphQL mutation scope gate to enforced per
 environment), `docs/communication-write-guard.md` (which roles may write the deploy-deciding System.Communication
-types through generic GraphQL, mode, metric, legitimate writers) and `docs/graphql-transient-transaction-retry.md` (whole-request retry of GraphQL mutations on
+types on every engine write path, mode, the asset repository's lower bound, metric, legitimate writers) and `docs/graphql-transient-transaction-retry.md` (whole-request retry of GraphQL mutations on
 `TransientTransactionError`: scope, bound, side effects and limits).
 
 ## Build & test

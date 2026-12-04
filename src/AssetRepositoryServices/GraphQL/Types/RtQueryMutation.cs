@@ -111,11 +111,6 @@ internal sealed class RtQueryMutation : RtMutationBase
                 entityUpdateInfos.Select(e => e.CkTypeId), associationUpdateInfoList);
             // AB#8042: query rows cannot write identity associations either.
             IdentityOwnedWriteGuard.EnsureAssociationsWritable(associationUpdateInfoList);
-            // deploy-deciding communication types need CommunicationManagement or TenantManagement.
-            await EnsureCommunicationWritesAllowedAsync(context, ckCacheService, tenantRepository,
-                sessionAccessor.Session,
-                CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, associationUpdateInfoList));
-
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos,
                 associationUpdateInfoList, operationResult);
@@ -152,10 +147,6 @@ internal sealed class RtQueryMutation : RtMutationBase
             // AB#6171: deleting files and folders goes through runtimeEntities.delete (recursive, erases bytes).
             Services.Files.FileSystemMutationGuard.EnsureNotInQueryMutation(
                 entityUpdateInfos.Select(e => e.CkTypeId), []);
-            // deploy-deciding communication types need CommunicationManagement or TenantManagement.
-            await EnsureCommunicationWritesAllowedAsync(context, context.GetCkCacheService(), tenantRepository,
-                sessionAccessor.Session, CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, []));
-
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos, operationResult);
             ResolveConnectionContextExtensions.ValidateOperationResult(operationResult);
@@ -236,11 +227,6 @@ internal sealed class RtQueryMutation : RtMutationBase
                 inputObjects.Select(i => i.Item.CkTypeId), associationUpdateInfoList);
             // AB#8042: query rows cannot write identity associations either.
             IdentityOwnedWriteGuard.EnsureAssociationsWritable(associationUpdateInfoList);
-            // deploy-deciding communication types need CommunicationManagement or TenantManagement.
-            await EnsureCommunicationWritesAllowedAsync(context, ckCacheService, tenantRepository,
-                sessionAccessor.Session,
-                CommunicationWriteRoleGuard.TargetsOf(entityUpdateInfos, associationUpdateInfoList));
-
             OperationResult operationResult = new();
             await tenantRepository.ApplyChangesAsync(sessionAccessor.Session, entityUpdateInfos,
                 associationUpdateInfoList,

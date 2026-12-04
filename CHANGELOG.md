@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
+  `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
+  `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite, HelmRepositoryConfiguration and
+  ServiceAccountConfiguration on every engine write path, but **only in a host that sets
+  `DataPermissions:DefaultWriters:TypeRolesMode=Enforce`** (default `AuditOnly`: logged, not refused). REST `ImportRt`
+  runs in the bot service, and MCP and the mesh adapter are hosts of their own: each of them refuses a
+  `DataModelManagement` holder's write of these types only with that setting in its own configuration.
+  `CommunicationWriteAuthorization:Mode=Enforce` (or an invalid value) stays a lower bound in the asset repository only:
+  it enforces the four communication entries for the asset repository's own writes (GraphQL), so a cluster that armed
+  the guard keeps those armed (read at start now: a change needs a restart). Their writer sets become the intersection
+  of the operator's entry with the former guard's roles; an entry left out gets both, an entry with neither becomes
+  empty and is named in a start-up warning. The refusal keeps the GraphQL code `CommunicationManagementRequired`, with engine message 179
+  in the details. The metric `octo.communication_write.decisions` is replaced by the engine's
+  `octo.datapermissions.default_write.decisions` (`writer_set="type"`). Details: `docs/communication-write-guard.md`.
 - **Security: no stored client or API resource secret value in GraphQL any more (AB#10520).** `clientSecrets.value` and
   `apiSecrets.value` (`System.Identity/Secret`, unsalted SHA-256 hashes) are no longer in the output types of the typed
   schema, are dropped from the generic projection (`runtimeEntities`, `attributes`) and from records of an unknown CK
