@@ -77,8 +77,13 @@ their own as well. Each of them enforces the type writer sets only when its own 
   way with the outcome `refused`.
 - **Enforce**: nothing of the change set is written. Engine message 179; GraphQL answers it with
   `extensions.code` = `CommunicationManagementRequired` (the same code as the communication controller's REST 403) and
-  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. An `ImportRt` job
-  fails the whole file with the same message when the bot service runs `TypeRolesMode=Enforce`.
+  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. The engine logs
+  the refusal with the same line and fields, prefixed `Default writer rule (Enforce, refused)`, once per type and
+  operation of each write call, so the log store shows which callers and types are refused. An `ImportRt` job
+  fails the whole file with the same message (and the same log line) when the bot service runs `TypeRolesMode=Enforce`.
+
+Both lines name the caller by the client id only (`none` when the token has no usable one) and never carry a
+user's `sub` or name, a token, an entity id or attribute values.
 
 ## Metric
 

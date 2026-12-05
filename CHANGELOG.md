@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Refusals of the deploy-deciding communication types are logged.** With
+  `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (or `CommunicationWriteAuthorization:Mode=Enforce`) a refused
+  write (`CommunicationManagementRequired`) now writes a warning to the service log
+  (`Default writer rule (Enforce, refused): client '...' ...`), with the fields of the AuditOnly line. Neither line names
+  a user's `sub`: they name the caller's client id, `none` when the token has no usable one
+  (`docs/communication-write-guard.md`). Comes with the engine package.
+
 - **The default writer rule's log lines name the calling client again.** Since the engine names the caller by the
   session's client id instead of the subject, the asset repository puts the `client_id` claim of the caller's token on
   every caller-scoped session (`RtSecurityContext.ClientId`; never the `sub`, never another claim, only from
