@@ -17,6 +17,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.TenantLifecycle;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.TenantOwnership;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Messages;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -38,6 +39,7 @@ public class TenantsControllerTests
     private readonly ITenantSetupRetryStore _tenantSetupRetryStore;
     private readonly ITenantCapabilityStateReader _capabilityStateReader;
     private readonly IDisplayRuleRecomputeService _displayRuleRecomputeService;
+    private readonly IDistributionEventHubService _distributionEventHubService = A.Fake<IDistributionEventHubService>();
     private readonly IScratchTenantMarkerStore _scratchTenantMarkerStore;
     private readonly OctoSystemConfiguration _systemConfiguration = new();
     private readonly ICreateTimeBlueprintApplier _createTimeBlueprintApplier = A.Fake<ICreateTimeBlueprintApplier>();
@@ -70,7 +72,7 @@ public class TenantsControllerTests
 
         _controller = new TenantsController(
             _octoService,
-            A.Fake<IDistributionEventHubService>(),
+            _distributionEventHubService,
             _tenantLifecycleStore,
             _tenantSetupRetryStore,
             A.Fake<ILogger<TenantsController>>(),
@@ -1627,6 +1629,31 @@ public class TenantsControllerTests
         result.Should().BeOfType<OkObjectResult>();
         A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, A<string>._))
             .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ClearCache_OfAnUnrelatedTenant_Returns404_AndPublishesNoEvent()
+    {
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, "somebody-else"))
+            .Returns(false);
+
+        var result = await _controller.ClearCache("somebody-else");
+
+        result.Should().BeOfType<NotFoundResult>();
+        A.CallTo(() => _distributionEventHubService.PublishAsync(A<PreUpdateTenant>._, A<CancellationToken?>._)).MustNotHaveHappened();
+        A.CallTo(() => _distributionEventHubService.PublishAsync(A<PosUpdateTenant>._, A<CancellationToken?>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ClearCache_OfAConfirmedChild_PublishesTheUpdateEvents()
+    {
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, "child-a")).Returns(true);
+
+        var result = await _controller.ClearCache("child-a");
+
+        result.Should().BeOfType<OkObjectResult>();
+        A.CallTo(() => _distributionEventHubService.PublishAsync(A<PreUpdateTenant>._, A<CancellationToken?>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => _distributionEventHubService.PublishAsync(A<PosUpdateTenant>._, A<CancellationToken?>._)).MustHaveHappenedOnceExactly();
     }
 
     [Fact]

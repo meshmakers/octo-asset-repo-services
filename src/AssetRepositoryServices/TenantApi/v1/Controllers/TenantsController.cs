@@ -911,12 +911,26 @@ public class TenantsController : ControllerBase
     [HttpPut("clearCache")]
     [Authorize(AssetRepositoryServiceConstants.TenantAdministrationPolicy)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> ClearCache([Required] string childTenantId)
     {
         try
         {
+            var tenantContext = await GetTenantContextAsync();
+            if (tenantContext == null)
+            {
+                return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+            }
+
+            // The update events reach every service of the platform: only for the caller's own tenant, a confirmed
+            // child, or (system tenant) any tenant.
+            if (!await IsOwnTenantOrConfirmedChildAsync(tenantContext, childTenantId))
+            {
+                return NotFound();
+            }
+
             var correlationId = Guid.NewGuid();
             await _distributionEventHubService.PublishAsync(
                 new PreUpdateTenant(childTenantId, correlationId, DateTime.Now));
@@ -1305,24 +1319,14 @@ public class TenantsController : ControllerBase
             }
 
             // The lifecycle store is platform-global: without this check an administrator of any tenant re-opened
-            // the provisioning of any other tenant by its id. Allowed: the caller's own tenant, a child the platform
-            // registry confirms, and every tenant for the system tenant (the platform operator, also for a create
-            // that failed before its registry rows were written). Anything else answers like a missing tenant.
-            var normalizedTenantId = childTenantId.NormalizeString();
-            var callerTenantId = tenantContext.TenantId.NormalizeString();
-            var isSystemTenant = callerTenantId == _systemConfiguration.Value.SystemTenantId.NormalizeString();
-            if (normalizedTenantId != callerTenantId && !isSystemTenant)
+            // the provisioning of any other tenant by its id. Anything outside the caller's reach answers like a
+            // missing tenant.
+            if (!await IsOwnTenantOrConfirmedChildAsync(tenantContext, childTenantId))
             {
-                using var probeSession = await tenantContext.GetAdminSessionAsync();
-                probeSession.StartTransaction();
-                var isChild = await tenantContext.IsChildTenantExistingAsync(probeSession, childTenantId);
-                await probeSession.CommitTransactionAsync();
-                if (!isChild)
-                {
-                    return NotFound();
-                }
+                return NotFound();
             }
 
+            var normalizedTenantId = childTenantId.NormalizeString();
             var record = await _tenantLifecycleStore.RequeueForReconcileAsync(normalizedTenantId);
             if (record == null)
             {
@@ -1335,6 +1339,29 @@ public class TenantsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
+    }
+
+    /// <summary>
+    ///     True when the caller of <paramref name="tenantContext" /> may act on <paramref name="childTenantId" /> through
+    ///     a platform-global store or event (lifecycle requeue, cache events): its own tenant, a child the platform
+    ///     registry confirms (<see cref="ITenantContext.IsChildTenantExistingAsync" />), or any tenant when the caller is
+    ///     the system tenant (the platform operator, also for a create that failed before its registry rows existed).
+    /// </summary>
+    private async Task<bool> IsOwnTenantOrConfirmedChildAsync(ITenantContext tenantContext, string childTenantId)
+    {
+        var normalizedTenantId = childTenantId.NormalizeString();
+        var callerTenantId = tenantContext.TenantId.NormalizeString();
+        if (normalizedTenantId == callerTenantId ||
+            callerTenantId == _systemConfiguration.Value.SystemTenantId.NormalizeString())
+        {
+            return true;
+        }
+
+        using var probeSession = await tenantContext.GetAdminSessionAsync();
+        probeSession.StartTransaction();
+        var isChild = await tenantContext.IsChildTenantExistingAsync(probeSession, childTenantId);
+        await probeSession.CommitTransactionAsync();
+        return isChild;
     }
 
     private static TenantLifecycleDto CreateLifecycleDto(TenantLifecycleRecord record)
