@@ -1295,8 +1295,7 @@ public class TenantsControllerTests
     [Fact]
     public async Task Get_ById_ShowsTheScratchMarker()
     {
-        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, "child-a")).Returns(true);
-        A.CallTo(() => _tenantContext.GetChildTenantAsync(A<IOctoAdminSession>._, "child-a"))
+        A.CallTo(() => _tenantContext.TryGetChildTenantAsync(A<IOctoAdminSession>._, "child-a"))
             .Returns(new OctoTenant("child-a", "child-a-db"));
         A.CallTo(() => _scratchTenantMarkerStore.GetAsync("child-a")).Returns(new ScratchTenantMarker
         {
@@ -1534,5 +1533,118 @@ public class TenantsControllerTests
         result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         A.CallTo(() => _scratchTenantMarkerStore.DeleteIfMatchesAsync("child-a", A<ScratchTenantMarker>._))
             .MustHaveHappened();
+    }
+
+    // --- Child rows the platform registry does not confirm (forged, or lost their platform row) ---
+
+    [Fact]
+    public async Task Get_ById_OfARowThePlatformRegistryDoesNotConfirm_Returns404()
+    {
+        // The engine answers null for a row of the caller's own registry that the platform registry does not
+        // register as its child (e.g. a forged row naming another tenant's database).
+        A.CallTo(() => _tenantContext.TryGetChildTenantAsync(A<IOctoAdminSession>._, "forged"))
+            .Returns((OctoTenant?)null);
+
+        var result = await _controller.Get("forged");
+
+        result.Should().BeOfType<NotFoundResult>();
+    }
+
+    [Fact]
+    public async Task Delete_OfAnUnconfirmedRow_Returns404_AndWritesNoTombstone()
+    {
+        // A forged row naming a database registered to nobody is not stale by the lenient rule (it may be a tenant
+        // that lost its platform row), and the strict probe does not confirm it either. The delete must stop before
+        // the tombstone: the settle sweep would otherwise drop the database the tombstone names.
+        const string forged = "forged";
+        A.CallTo(() => _tenantContext.RemoveStaleChildTenantEntryAsync(A<IOctoAdminSession>._, forged))
+            .Returns(false);
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, forged)).Returns(false);
+
+        var result = await _controller.Delete(forged);
+
+        result.Should().BeOfType<NotFoundResult>();
+        A.CallTo(() => _tenantLifecycleStore.GetAsync(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => _tenantLifecycleStore.MarkDeletingAsync(A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _tenantContext.DeleteChildTenantMetadataAsync(A<IOctoAdminSession>._, A<string>._, A<bool>._,
+            A<bool>._)).MustNotHaveHappened();
+        A.CallTo(() => _capabilityStateReader.GetEnabledCapabilitiesAsync(A<ITenantContext>._, A<string>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Delete_RemovesAStaleRow_BeforeTheOwnershipProbe()
+    {
+        // The stale removal touches only the caller's own registry, so it runs first; the strict probe would
+        // answer false for a stale row and the row could never be cleaned up.
+        const string stale = "stale-child";
+        A.CallTo(() => _tenantContext.RemoveStaleChildTenantEntryAsync(A<IOctoAdminSession>._, stale)).Returns(true);
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, stale)).Returns(false);
+
+        var result = await _controller.Delete(stale);
+
+        result.Should().BeOfType<OkResult>();
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, A<string>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ReRunSetup_OfAnUnrelatedTenant_Returns404_AndRequeuesNothing()
+    {
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, "somebody-else"))
+            .Returns(false);
+
+        var result = await _controller.ReRunSetup("somebody-else");
+
+        result.Should().BeOfType<NotFoundResult>();
+        A.CallTo(() => _tenantLifecycleStore.RequeueForReconcileAsync(A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ReRunSetup_OfAConfirmedChild_Requeues()
+    {
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, "Child-A")).Returns(true);
+        A.CallTo(() => _tenantLifecycleStore.RequeueForReconcileAsync("child-a", A<CancellationToken>._))
+            .Returns(new TenantLifecycleRecord { TenantId = "child-a", State = TenantLifecycleState.Creating });
+
+        var result = await _controller.ReRunSetup("Child-A");
+
+        result.Should().BeOfType<OkObjectResult>();
+        A.CallTo(() => _tenantLifecycleStore.RequeueForReconcileAsync("child-a", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ReRunSetup_OfTheOwnTenant_RequeuesWithoutTheChildProbe()
+    {
+        A.CallTo(() => _tenantLifecycleStore.RequeueForReconcileAsync(OwnTenantId, A<CancellationToken>._))
+            .Returns(new TenantLifecycleRecord { TenantId = OwnTenantId, State = TenantLifecycleState.Creating });
+
+        var result = await _controller.ReRunSetup(OwnTenantId);
+
+        result.Should().BeOfType<OkObjectResult>();
+        A.CallTo(() => _tenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, A<string>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ReRunSetup_FromTheSystemTenant_MayRequeueAnyTenant()
+    {
+        // The platform operator re-opens also a create that failed before its registry rows were written.
+        var systemTenantId = _systemConfiguration.SystemTenantId;
+        var systemTenantContext = A.Fake<ITenantContext>();
+        A.CallTo(() => systemTenantContext.TenantId).Returns(systemTenantId);
+        A.CallTo(() => _systemContext.TryFindTenantContextAsync(systemTenantId)).Returns(systemTenantContext);
+        _controller.ControllerContext.HttpContext.Request.RouteValues["tenantId"] = systemTenantId;
+        A.CallTo(() => _tenantLifecycleStore.RequeueForReconcileAsync("orphan", A<CancellationToken>._))
+            .Returns(new TenantLifecycleRecord { TenantId = "orphan", State = TenantLifecycleState.Creating });
+
+        var result = await _controller.ReRunSetup("orphan");
+
+        result.Should().BeOfType<OkObjectResult>();
+        A.CallTo(() => systemTenantContext.IsChildTenantExistingAsync(A<IOctoAdminSession>._, A<string>._))
+            .MustNotHaveHappened();
     }
 }
