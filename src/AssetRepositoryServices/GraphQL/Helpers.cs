@@ -72,9 +72,14 @@ internal static class Helpers
             .Distinct()
             .ToArray();
 
-        // AB#8705: person or client, from the token (types with a writeAccess block, AB#8574, check it).
+        // Person or client, from the token (types with a writeAccess block check it). The client_id claim names the
+        // caller in the engine's log lines; the subject may be a user's sub (also for a delegated token) and is never
+        // logged there.
         return Runtime.Contracts.RtSecurityContext.ForUser(subjectId, roles,
-            Security.CallerPrincipalKind.Resolve(user));
+            Security.CallerPrincipalKind.Resolve(user)) with
+        {
+            ClientId = user.FindFirst("client_id")?.Value
+        };
     }
 
 

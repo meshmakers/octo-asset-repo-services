@@ -82,19 +82,14 @@ internal sealed class AnyTenantRoleAuthorizationHandler(
                 break;
             case RtDefaultWriteMode.AuditOnly:
             {
-                // Same caller fields as the engine's survey line: subject, principal kind and the roles the caller holds
-                // (read like every other surface of this service, GraphQL.Helpers.GetSecurityContext); never a token.
-                var caller = Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Helpers.GetSecurityContext(context.User);
-                logger.LogWarning(
-                    "Default writer rule (AuditOnly, not blocked): subject '{SubjectId}' (principal kind {PrincipalKind}, roles [{CallerRoles}]) called {Operation} without one of the roles [{Roles}]; Enforce would answer 403 {ErrorCode}",
-                    caller.SubjectId ?? "<unknown>", caller.PrincipalKind, string.Join(", ", caller.Roles),
-                    requirement.Operation, string.Join(", ", requirement.RoleNames), requirement.ErrorCode);
+                LogRefusal(context.User, requirement, enforced: false);
                 context.Succeed(requirement);
                 break;
             }
             default:
                 // Enforce - and any value outside the enum (e.g. a numeric environment variable set outside the chart):
                 // an unknown mode fails closed, it never turns the role check off.
+                LogRefusal(context.User, requirement, enforced: true);
                 context.Fail(new TenantRoleAuthorizationFailureReason(ReasonSource,
                     $"Access is denied: this operation requires one of the roles '{string.Join("', '", requirement.RoleNames)}' " +
                     "in the tenant. The token carries none of them; ask a tenant administrator to grant one.",
@@ -103,5 +98,45 @@ internal sealed class AnyTenantRoleAuthorizationHandler(
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///     The caller line of the default writer rule, in the engine's words: <c>(Enforce, refused)</c> or
+    ///     <c>(AuditOnly, not blocked)</c>, with the caller's client id (the token's <c>client_id</c>, <c>none</c>
+    ///     without one), principal kind and roles (read like every other surface of this service,
+    ///     GraphQL.Helpers.GetSecurityContext). Never the subject (a user's <c>sub</c>, also in a delegated token) and
+    ///     never a token.
+    /// </summary>
+    private void LogRefusal(System.Security.Claims.ClaimsPrincipal user, AnyTenantRoleRequirement requirement,
+        bool enforced)
+    {
+        var caller = Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Helpers.GetSecurityContext(user);
+        var clientId = LoggableClientId(caller.ClientId);
+        var callerRoles = string.Join(", ", caller.Roles);
+        var roles = string.Join(", ", requirement.RoleNames);
+        if (enforced)
+        {
+            logger.LogWarning(
+                "Default writer rule (Enforce, refused): client '{ClientId}' (principal kind {PrincipalKind}, roles [{CallerRoles}]) called {Operation} without one of the roles [{Roles}]; answered 403 {ErrorCode}",
+                clientId, caller.PrincipalKind, callerRoles, requirement.Operation, roles, requirement.ErrorCode);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Default writer rule (AuditOnly, not blocked): client '{ClientId}' (principal kind {PrincipalKind}, roles [{CallerRoles}]) called {Operation} without one of the roles [{Roles}]; Enforce would answer 403 {ErrorCode}",
+                clientId, caller.PrincipalKind, callerRoles, requirement.Operation, roles, requirement.ErrorCode);
+        }
+    }
+
+    /// <summary>The client id on one log line (control characters become '_', at most 128 characters), or none.</summary>
+    internal static string LoggableClientId(string? clientId)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return "none";
+        }
+
+        var cleaned = new string(clientId.Select(c => char.IsControl(c) ? '_' : c).ToArray());
+        return cleaned.Length <= 128 ? cleaned : cleaned[..128];
     }
 }
