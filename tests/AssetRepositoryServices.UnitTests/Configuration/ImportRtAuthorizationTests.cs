@@ -257,8 +257,19 @@ public class ImportRtAuthorizationTests
     [InlineData(42)]
     public async Task RoleLessClient_UndefinedMode_IsRefused_FailClosed(int undefinedMode)
     {
-        // A mode outside the enum (a numeric environment variable set outside the chart) never turns the check off.
-        (await Allows(Caller(CommonConstants.OctoApiFullAccess), (RtDefaultWriteMode)undefinedMode)).Should().BeFalse();
+        // A mode outside the enum (a numeric environment variable set outside the chart) never turns the check off,
+        // and the refusal is logged like an Enforce refusal.
+        var capture = new CapturingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(capture));
+        AddPolicies(services, (RtDefaultWriteMode)undefinedMode);
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(Caller(CommonConstants.OctoApiFullAccess), AssetRepositoryServiceConstants.ImportRtPolicy);
+
+        result.Succeeded.Should().BeFalse();
+        capture.Warnings.Should().ContainSingle().Which.Should().StartWith("Default writer rule (Enforce, refused)");
     }
 
     [Fact]

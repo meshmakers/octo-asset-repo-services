@@ -6,10 +6,11 @@
   `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (or `CommunicationWriteAuthorization:Mode=Enforce`) a refused
   write (`CommunicationManagementRequired`) now writes a warning to the service log
   (`Default writer rule (Enforce, refused): client '...' ...`), with the fields of the AuditOnly line. Neither line names
-  a user's `sub`: they name the caller's client id, `none` when the token has no usable one
-  (`docs/communication-write-guard.md`). Comes with the engine package. The REST ImportRt role gate logs its Enforce
-  refusal the same way (`Default writer rule (Enforce, refused): client ...`) and its AuditOnly line names the client
-  id instead of the subject (`docs/tenant-enforcement.md`).
+  a user's `sub`: the client is the token's `client_id` (for a user the sign-in application), `none` without a usable
+  one; lines of an `ImportRt` job in the bot service name `none` (`docs/communication-write-guard.md`). Comes with the
+  engine package. The REST ImportRt role gate logs its Enforce refusal the same way
+  (`Default writer rule (Enforce, refused): client ...`) and its AuditOnly line names the client id instead of the
+  subject (`docs/tenant-enforcement.md`).
 
 - **The default writer rule's log lines name the calling client again.** Since the engine names the caller by the
   session's client id instead of the subject, the asset repository puts the `client_id` claim of the caller's token on
