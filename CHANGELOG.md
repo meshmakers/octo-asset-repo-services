@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Refusals of the deploy-deciding communication types are logged.** With
+  `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (or `CommunicationWriteAuthorization:Mode=Enforce`) a refused
+  write (`CommunicationManagementRequired`) now writes a warning to the service log
+  (`Default writer rule (Enforce, refused): client '...' ...`), with the fields of the AuditOnly line. Neither line names
+  a user's `sub` any more: the client is the token's `client_id` (for a user the sign-in application), `none` without
+  one; lines of an `ImportRt` job in the bot service name `none` (`docs/communication-write-guard.md`). Comes with the engine package; the asset repository now sets the engine's
+  `RtSecurityContext.ClientId` from the token's `client_id`. The REST ImportRt role gate logs its Enforce refusal
+  the same way (`Default writer rule (Enforce, refused): client ...`) and its AuditOnly line names the client id
+  instead of the subject (`docs/tenant-enforcement.md`).
+
 - **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
   `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
   `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite, HelmRepositoryConfiguration and

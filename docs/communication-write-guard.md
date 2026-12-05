@@ -66,14 +66,20 @@ their own as well. Each of them enforces the type writer sets only when its own 
 `DataPermissions:DefaultWriters:TypeRolesMode=Enforce`; the old key does not reach them.
 
 - **AuditOnly**: the write goes ahead. The engine logs one warning per type and operation of each write call
-  (`Default writer rule (AuditOnly, not blocked): subject '<sub or client>' (<kind>, roles: ...) performed 'update' on
-  'System.Communication/Application-1' in tenant '<t>' through the write funnel (channel none) without a role of
+  (`Default writer rule (AuditOnly, not blocked): client '<client id or none>' (<kind>, roles: ...) operation 'update'
+  on 'System.Communication/Application-1' in tenant '<t>' through the write funnel (channel none) without a role of
   [CommunicationManagement, TenantManagement] (type writer set)`) and publishes the audit event
   `DataPermissions.DefaultWriteViolation`. These lines are the caller inventory a cluster is switched from.
 - **Enforce**: nothing of the change set is written. Engine message 179; GraphQL answers it with
   `extensions.code` = `CommunicationManagementRequired` (the same code as the communication controller's REST 403) and
-  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. An `ImportRt` job
-  fails the whole file with the same message when the bot service runs `TypeRolesMode=Enforce`.
+  the engine message in `extensions.OctoDetails`, which names the type and the roles, never a value. The engine logs
+  the refusal with the same line and fields, prefixed `Default writer rule (Enforce, refused)`, once per type and
+  operation of each write call, so the log store shows which callers and types are refused. An `ImportRt` job
+  fails the whole file with the same message and a line of the same form when the bot service runs
+  `TypeRolesMode=Enforce`; that line names the client `none`, because the import job does not carry the client id.
+
+Both lines name the token's `client_id` (for a signed-in user the application the user signed in with), `none` without
+one, and never carry a user's `sub` or name, a token, an entity id or attribute values.
 
 ## Metric
 
