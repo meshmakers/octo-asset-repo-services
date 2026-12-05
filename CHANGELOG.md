@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Refusals of the deploy-deciding communication types are logged.** With
+  `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (or `CommunicationWriteAuthorization:Mode=Enforce`) a refused
+  write (`CommunicationManagementRequired`) now writes a warning to the service log
+  (`Default writer rule (Enforce, refused): client '...' ...`), with the fields of the AuditOnly line. Neither line names
+  a user's `sub` any more: the client id of a client-credentials caller, `none` for users
+  (`docs/communication-write-guard.md`). Comes with the engine package.
+
 - **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
   `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
   `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite, HelmRepositoryConfiguration and

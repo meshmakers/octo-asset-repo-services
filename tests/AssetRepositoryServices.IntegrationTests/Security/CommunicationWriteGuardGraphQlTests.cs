@@ -481,6 +481,28 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Enforce_TheRefusalIsLogged_WithoutSubOrValues()
+    {
+        _fixture.SetMode("Enforce");
+        var logStart = LogCount();
+
+        AssertRefused(await UpdateAsync(RoleLessClient(), HelmRepositoryType, _attackerRepositoryRtId,
+            ("repositoryUrl", "https://enforce-log.example.invalid/charts/")));
+        AssertRefused(await UpdateAsync(UserWithoutCommunicationRole(), ApplicationType, _applicationRtId,
+            ("receivesClusterSecrets", true)));
+
+        // The engine logs every Enforce refusal with the fields of the AuditOnly survey line: the client id of a
+        // client-credentials caller, never a user's sub, the entity id or an attribute value.
+        var refused = LogsSince(logStart).Where(l => l.Contains("Default writer rule (Enforce, refused)")).ToList();
+        refused.Should().Contain(l =>
+            l.Contains("client 'probe-noroles'") && l.Contains(HelmRepositoryType) && l.Contains("type writer set"));
+        refused.Should().Contain(l => l.Contains("client 'none'") && l.Contains(ApplicationType));
+        refused.Should().NotContain(l => l.Contains("65f0c0ffee65f0c0ffee1046"), "a user's sub is never logged");
+        refused.Should().NotContain(l => l.Contains("enforce-log.example.invalid"), "no attribute value is logged");
+        refused.Should().NotContain(l => l.Contains(_attackerRepositoryRtId), "no entity id is logged");
+    }
+
+    [Fact]
     public async Task InvalidMode_FailsClosed()
     {
         _fixture.SetMode("Enforc");
