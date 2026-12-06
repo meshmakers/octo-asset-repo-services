@@ -72,7 +72,7 @@ their own as well. Each of them enforces the type writer sets only when its own 
   `DataPermissions.DefaultWriteViolation` (which carries the subject). These lines are the caller inventory a cluster
   is switched from. The client is the `client_id` claim of the caller's token, which the asset repository puts on the
   session; it is `none` when the token has none, several different ones, or one longer than 128 characters or with a
-  control character (no forged or flooded lines), and never the user's `sub`. It names the caller only and grants
+  control, format (bidi, zero-width), line or paragraph separator character (no forged or flooded lines), and never the user's `sub`. It names the caller only and grants
   nothing. Enforce
   refusals are logged the same way with the outcome `refused`.
 - **Enforce**: nothing of the change set is written. Engine message 179; GraphQL answers it with

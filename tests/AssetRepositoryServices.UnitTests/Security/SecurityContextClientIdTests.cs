@@ -122,6 +122,10 @@ public class SecurityContextClientIdTests
         "probe\u0000nul",
         "tab\tclient",
         "probe\u001b[31mred",
+        "probe\u2028forged",
+        "probe\u2029forged",
+        "probe\u202Edesrever",
+        "probe\u200Bzero-width",
         new string('a', Helpers.MaxLoggableClientIdLength + 1)
     };
 

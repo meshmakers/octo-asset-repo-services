@@ -84,7 +84,7 @@ internal static class Helpers
     ///     in with) alike. Only the claim named exactly <c>client_id</c> counts — never <c>sub</c>, <c>azp</c> or another
     ///     claim — and only from authenticated identities of the principal. A token without one, with only blank values,
     ///     with several different values, or with a value longer than <see cref="MaxLoggableClientIdLength" /> or
-    ///     containing a control character yields <c>null</c> (the engine logs <c>none</c>), so a client name can never
+    ///     containing a control, format (bidi, zero-width), line or paragraph separator character yields <c>null</c> (the engine logs <c>none</c>), so a client name can never
     ///     forge or flood a log line. Feeds only <see cref="Runtime.Contracts.RtSecurityContext.ClientId" />, which the
     ///     engine uses to name the caller in service log lines.
     /// </summary>
@@ -105,8 +105,18 @@ internal static class Helpers
         }
 
         var value = values[0];
-        return value.Length > MaxLoggableClientIdLength || value.Any(char.IsControl) ? null : value;
+        return value.Length > MaxLoggableClientIdLength || value.Any(IsUnloggable) ? null : value;
     }
+
+    /// <summary>
+    ///     Characters a log viewer may break a line on or reorder text by: control characters, line and paragraph
+    ///     separators and format characters (bidi overrides, zero-width characters).
+    /// </summary>
+    private static bool IsUnloggable(char c) =>
+        char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control
+            or System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator;
 
     /// <summary>The longest client id the session carries for log lines (the engine cuts at the same length).</summary>
     internal const int MaxLoggableClientIdLength = 128;
