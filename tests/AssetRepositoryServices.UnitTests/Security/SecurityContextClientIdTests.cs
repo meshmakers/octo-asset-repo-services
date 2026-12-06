@@ -54,7 +54,7 @@ public class SecurityContextClientIdTests
 
     public static TheoryData<string> OtherClaimNames => new()
     {
-        "azp", "clientid", "ClientId", "client-id", "cid", "appid", ClaimTypes.Name, ClaimTypes.NameIdentifier, "sub"
+        "azp", "clientid", "ClientId", "client-id", "Client_Id", "CLIENT_ID", "cid", "appid", ClaimTypes.Name, ClaimTypes.NameIdentifier, "sub"
     };
 
     [Theory]
@@ -64,6 +64,15 @@ public class SecurityContextClientIdTests
         var context = Helpers.GetSecurityContext(Authenticated((claimType, "spoofed-client"), ("scope", "octo_api")));
 
         context.ClientId.Should().BeNull();
+    }
+
+    [Fact]
+    public void CaseVariantNextToTheRealClaim_IsIgnored()
+    {
+        var context = Helpers.GetSecurityContext(Authenticated(("client_id", "real-client"),
+            ("Client_Id", "injected-client")));
+
+        context.ClientId.Should().Be("real-client");
     }
 
     [Fact]

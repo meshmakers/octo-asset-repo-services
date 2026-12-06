@@ -88,7 +88,9 @@ internal static class Helpers
     /// </summary>
     internal static string? GetTokenClientId(System.Security.Claims.ClaimsPrincipal user)
     {
-        var values = user.FindAll("client_id")
+        // Ordinal on purpose: ClaimsPrincipal.FindAll(string) ignores case and would take "Client_Id" as well.
+        var values = user.Claims
+            .Where(c => string.Equals(c.Type, "client_id", StringComparison.Ordinal))
             .Select(c => c.Value)
             .Where(v => !string.IsNullOrWhiteSpace(v))
             .Distinct(StringComparer.Ordinal)
