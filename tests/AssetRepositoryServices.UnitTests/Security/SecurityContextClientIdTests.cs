@@ -98,6 +98,49 @@ public class SecurityContextClientIdTests
     }
 
     [Fact]
+    public void ClientIdOfAnAdditionalUnauthenticatedIdentity_IsIgnored()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "65f0c0ffee65f0c0ffee1046")], "Bearer"));
+        principal.AddIdentity(new ClaimsIdentity([new Claim("client_id", "unvalidated-client")]));
+
+        Helpers.GetSecurityContext(principal).ClientId.Should().BeNull();
+    }
+
+    [Fact]
+    public void ClientIdOfAnAdditionalUnauthenticatedIdentity_DoesNotMakeTheRealOneAmbiguous()
+    {
+        var principal = Authenticated(("client_id", "real-client"));
+        principal.AddIdentity(new ClaimsIdentity([new Claim("client_id", "unvalidated-client")]));
+
+        Helpers.GetSecurityContext(principal).ClientId.Should().Be("real-client");
+    }
+
+    public static TheoryData<string> UnloggableClientIds => new()
+    {
+        "probe\r\nDefault writer rule (AuditOnly, not blocked): client 'admin'",
+        "probe\nforged",
+        "probe\u0000nul",
+        "tab\tclient",
+        "probe\u001b[31mred",
+        new string('a', Helpers.MaxLoggableClientIdLength + 1)
+    };
+
+    [Theory]
+    [MemberData(nameof(UnloggableClientIds))]
+    public void ClientIdThatCouldForgeOrFloodALogLine_CarriesNone(string clientId)
+    {
+        Helpers.GetSecurityContext(Authenticated(("client_id", clientId))).ClientId.Should().BeNull();
+    }
+
+    [Fact]
+    public void ClientIdOfTheMaximumLength_IsCarried()
+    {
+        var clientId = new string('a', Helpers.MaxLoggableClientIdLength);
+
+        Helpers.GetSecurityContext(Authenticated(("client_id", clientId))).ClientId.Should().Be(clientId);
+    }
+
+    [Fact]
     public void UnauthenticatedCaller_CarriesNone()
     {
         var anonymous = new ClaimsPrincipal(new ClaimsIdentity([new Claim("client_id", "svc")]));

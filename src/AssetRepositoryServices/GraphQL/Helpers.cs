@@ -82,21 +82,34 @@ internal static class Helpers
     ///     The OAuth client the caller's validated token was issued to: the value of its <c>client_id</c> claim, for
     ///     client-credentials, delegated (the acting service account) and user tokens (the application the user signed
     ///     in with) alike. Only the claim named exactly <c>client_id</c> counts — never <c>sub</c>, <c>azp</c> or another
-    ///     claim — and a token without one, with only blank values or with several different values yields
-    ///     <c>null</c> (the engine logs <c>none</c>). Feeds only <see cref="Runtime.Contracts.RtSecurityContext.ClientId" />,
-    ///     which the engine uses to name the caller in service log lines.
+    ///     claim — and only from authenticated identities of the principal. A token without one, with only blank values,
+    ///     with several different values, or with a value longer than <see cref="MaxLoggableClientIdLength" /> or
+    ///     containing a control character yields <c>null</c> (the engine logs <c>none</c>), so a client name can never
+    ///     forge or flood a log line. Feeds only <see cref="Runtime.Contracts.RtSecurityContext.ClientId" />, which the
+    ///     engine uses to name the caller in service log lines.
     /// </summary>
     internal static string? GetTokenClientId(System.Security.Claims.ClaimsPrincipal user)
     {
         // Ordinal on purpose: ClaimsPrincipal.FindAll(string) ignores case and would take "Client_Id" as well.
-        var values = user.Claims
+        var values = user.Identities
+            .Where(i => i.IsAuthenticated)
+            .SelectMany(i => i.Claims)
             .Where(c => string.Equals(c.Type, "client_id", StringComparison.Ordinal))
             .Select(c => c.Value)
             .Where(v => !string.IsNullOrWhiteSpace(v))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        return values.Count == 1 ? values[0] : null;
+        if (values.Count != 1)
+        {
+            return null;
+        }
+
+        var value = values[0];
+        return value.Length > MaxLoggableClientIdLength || value.Any(char.IsControl) ? null : value;
     }
+
+    /// <summary>The longest client id the session carries for log lines (the engine cuts at the same length).</summary>
+    internal const int MaxLoggableClientIdLength = 128;
 
 
     internal static FieldType Field<TSourceType>(this ComplexGraphType<TSourceType> complexGraphType,
