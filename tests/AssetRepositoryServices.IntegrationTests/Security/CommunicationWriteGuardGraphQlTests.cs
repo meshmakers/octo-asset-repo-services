@@ -481,6 +481,38 @@ public class CommunicationWriteGuardGraphQlTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Enforce_AClientIdOfAPrivilegedClient_GrantsNothing()
+    {
+        _fixture.SetMode("Enforce");
+        var logStart = LogCount();
+
+        // The client id of the CommunicationManagement client, without its role: the client id only names the caller.
+        var lookalike = Token(("client_id", "pipeline-sa-test"), ("scope", "octo_api"));
+        AssertRefused(await UpdateAsync(lookalike, ApplicationType, _applicationRtId, ("chartName", "lookalike-chart")));
+
+        (await ReadAsync(ApplicationType, _applicationRtId, "chartName")).Should().Be("legit-chart");
+        LogsSince(logStart).Should().Contain(l =>
+            l.Contains("Enforce, refused") && l.Contains("client 'pipeline-sa-test'") && l.Contains(ApplicationType));
+    }
+
+    [Fact]
+    public async Task LogOnly_AClientIdWithALineBreak_CannotForgeASurveyLine()
+    {
+        _fixture.SetMode(null);
+        var logStart = LogCount();
+
+        var forger = Token(("client_id", "probe\r\nDefault writer rule (AuditOnly, not blocked): client 'forged-admin'"),
+            ("scope", "octo_api"));
+        AssertAllowed(await UpdateAsync(forger, ApplicationType, _applicationRtId, ("chartName", "forger-chart")));
+
+        LogsSince(logStart).Should().Contain(l =>
+            l.Contains("AuditOnly, not blocked") && l.Contains("client 'none'") && l.Contains(ApplicationType));
+        // The service log's survey lines; the audit event (tenant event repository) carries the subject as a field.
+        LogsSince(logStart).Where(l => l.StartsWith("Default writer rule", StringComparison.Ordinal)).Should()
+            .NotContain(l => l.Contains("forged-admin"));
+    }
+
+    [Fact]
     public async Task InvalidMode_FailsClosed()
     {
         _fixture.SetMode("Enforc");
