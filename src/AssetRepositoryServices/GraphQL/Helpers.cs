@@ -73,8 +73,27 @@ internal static class Helpers
             .ToArray();
 
         // AB#8705: person or client, from the token (types with a writeAccess block, AB#8574, check it).
+        // The client id names the caller in the engine's default writer rule log lines; it grants nothing.
         return Runtime.Contracts.RtSecurityContext.ForUser(subjectId, roles,
-            Security.CallerPrincipalKind.Resolve(user));
+            Security.CallerPrincipalKind.Resolve(user)) with { ClientId = GetTokenClientId(user) };
+    }
+
+    /// <summary>
+    ///     The OAuth client the caller's validated token was issued to: the value of its <c>client_id</c> claim, for
+    ///     client-credentials, delegated (the acting service account) and user tokens (the application the user signed
+    ///     in with) alike. Only the claim named exactly <c>client_id</c> counts — never <c>sub</c>, <c>azp</c> or another
+    ///     claim — and a token without one, with only blank values or with several different values yields
+    ///     <c>null</c> (the engine logs <c>none</c>). Feeds only <see cref="Runtime.Contracts.RtSecurityContext.ClientId" />,
+    ///     which the engine uses to name the caller in service log lines.
+    /// </summary>
+    internal static string? GetTokenClientId(System.Security.Claims.ClaimsPrincipal user)
+    {
+        var values = user.FindAll("client_id")
+            .Select(c => c.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return values.Count == 1 ? values[0] : null;
     }
 
 
