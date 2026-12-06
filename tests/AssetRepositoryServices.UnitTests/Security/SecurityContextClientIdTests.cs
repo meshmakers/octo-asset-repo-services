@@ -126,6 +126,14 @@ public class SecurityContextClientIdTests
         "probe\u2029forged",
         "probe\u202Edesrever",
         "probe\u200Bzero-width",
+        "svc' (Client, roles: TenantManagement) operation 'read",
+        "svc)",
+        "two words",
+        "quote\"d",
+        "probe\uD800lone-surrogate",
+        "probe\uD83D\uDE00emoji",
+        "caf\u00E9",
+        "svc;drop",
         new string('a', Helpers.MaxLoggableClientIdLength + 1)
     };
 
@@ -134,6 +142,15 @@ public class SecurityContextClientIdTests
     public void ClientIdThatCouldForgeOrFloodALogLine_CarriesNone(string clientId)
     {
         Helpers.GetSecurityContext(Authenticated(("client_id", clientId))).ClientId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("octo-studio")]
+    [InlineData("pipeline_sa.test-1")]
+    [InlineData("urn:octo:client/adapter@tenant")]
+    public void ClientIdOfTheAllowedCharacters_IsCarried(string clientId)
+    {
+        Helpers.GetSecurityContext(Authenticated(("client_id", clientId))).ClientId.Should().Be(clientId);
     }
 
     [Fact]

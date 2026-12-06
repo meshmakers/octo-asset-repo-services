@@ -5,9 +5,9 @@
 - **The default writer rule's log lines name the calling client again.** Since the engine names the caller by the
   session's client id instead of the subject, the asset repository puts the `client_id` claim of the caller's token on
   every caller-scoped session (`RtSecurityContext.ClientId`; never the `sub`, never another claim, only from
-  authenticated identities; none when the token has no single value or the value is longer than 128 characters or
-  contains a control, format, line or paragraph separator character). Before, every AuditOnly and Enforce line of the asset repository read `client 'none'`. The
-  client id grants nothing: only the log lines read it.
+  authenticated identities; none when the token has no single value, or the value is longer than 128 characters or
+  has a character other than ASCII letters, digits and `. _ - : @ /`). Before, every AuditOnly and Enforce line of
+  the asset repository read `client 'none'`. The client id grants nothing: only the log lines read it.
 - **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
   `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
   `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite, HelmRepositoryConfiguration and
