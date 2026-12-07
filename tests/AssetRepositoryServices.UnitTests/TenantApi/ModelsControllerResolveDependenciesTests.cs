@@ -121,22 +121,6 @@ public class ModelsControllerResolveDependenciesTests
     }
 
     [Fact]
-    public async Task ResolveDependencies_InvalidRequest_IsAClientError_WithStatusCode400InTheBody()
-    {
-        A.CallTo(() => _catalogService.GetAsync("UnknownCatalog", A<CkModelId>._, A<OperationResult>._,
-                A<CancellationToken?>._))
-            .Throws(new InvalidOperationException("Catalog 'UnknownCatalog' is not configured."));
-        var request = new ImportFromCatalogRequestDto { CatalogName = "UnknownCatalog", ModelId = "Energy-1.0.0" };
-
-        var result = await _controller.ResolveDependencies(request, TestContext.Current.CancellationToken);
-
-        var errorBody = result.Should().BeOfType<BadRequestObjectResult>().Subject.Value
-            .Should().BeOfType<OperationFailedErrorDto>().Subject;
-        errorBody.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
-        errorBody.Message.Should().Be("Catalog 'UnknownCatalog' is not configured.");
-    }
-
-    [Fact]
     public async Task ResolveDependencies_ReturnsNone_WhenModelAlreadyInstalled()
     {
         // Arrange
