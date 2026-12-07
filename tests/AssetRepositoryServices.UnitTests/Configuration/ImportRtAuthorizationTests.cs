@@ -38,7 +38,7 @@ public class ImportRtAuthorizationTests
 
     private static ClaimsPrincipal Caller(string? scope, params string[] roles)
     {
-        var claims = new List<Claim> { new("tenant_id", "t"), new("sub", "s") };
+        var claims = new List<Claim> { new("tenant_id", "t"), new("sub", "s"), new("client_id", "studio-client") };
         if (scope != null)
         {
             claims.Add(new Claim(InfrastructureCommon.ClaimScope, scope));
@@ -134,10 +134,10 @@ public class ImportRtAuthorizationTests
     }
 
     [Fact]
-    public async Task RoleLessClient_InAuditOnly_IsLoggedWithSubjectKindAndRoles()
+    public async Task RoleLessClient_InAuditOnly_IsLoggedWithClientKindAndRoles()
     {
         // The AuditOnly survey before Enforce: every ImportRt call Enforce would refuse is one warning line with the
-        // caller's subject, principal kind and roles (acceptance criterion 3), never a token.
+        // caller's client id, principal kind and roles, never the subject (a user's sub) or a token.
         var capture = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(capture));
@@ -150,8 +150,42 @@ public class ImportRtAuthorizationTests
 
         result.Succeeded.Should().BeTrue();
         var line = capture.Warnings.Should().ContainSingle().Subject;
-        line.Should().Contain("'s'").And.Contain("principal kind Interactive").And.Contain("FileViewer").And.Contain("ImportRt")
-            .And.Contain(CommonConstants.DataModelManagementRole).And.Contain(ErrorCode);
+        line.Should().StartWith("Default writer rule (AuditOnly, not blocked)").And.Contain("client 'studio-client'")
+            .And.Contain("principal kind Interactive").And.Contain("FileViewer").And.Contain("ImportRt")
+            .And.Contain(CommonConstants.DataModelManagementRole).And.Contain(ErrorCode).And.NotContain("'s'");
+    }
+
+    [Fact]
+    public async Task RoleLessUser_InEnforce_IsRefusedAndLogged_WithoutTheSub()
+    {
+        // The Enforce refusal is logged too, in the engine's words; the line names the client, never the user's sub.
+        var capture = new CapturingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(capture));
+        AddPolicies(services, RtDefaultWriteMode.Enforce);
+        await using var provider = services.BuildServiceProvider();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(new List<Claim>
+        {
+            new("tenant_id", "t"), new("sub", "5b1e8c2a-user-subject-0815"), new("client_id", "studio-client"),
+            new(InfrastructureCommon.ClaimScope, CommonConstants.OctoApiFullAccess), new("role", "FileViewer")
+        }, "Bearer", "name", "role"));
+
+        var result = await provider.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(user, AssetRepositoryServiceConstants.ImportRtPolicy);
+
+        result.Succeeded.Should().BeFalse();
+        var line = capture.Warnings.Should().ContainSingle().Subject;
+        line.Should().StartWith("Default writer rule (Enforce, refused)").And.Contain("client 'studio-client'")
+            .And.Contain("ImportRt").And.Contain(ErrorCode).And.NotContain("5b1e8c2a-user-subject-0815");
+    }
+
+    [Theory]
+    [InlineData(null, "none")]
+    [InlineData("ci-deploy", "ci-deploy")]
+    [InlineData("bad\nclient", "bad_client")]
+    public void LoggableClientId_IsOneLineOrNone(string? clientId, string expected)
+    {
+        AnyTenantRoleAuthorizationHandler.LoggableClientId(clientId).Should().Be(expected);
     }
 
     [Fact]
@@ -223,8 +257,19 @@ public class ImportRtAuthorizationTests
     [InlineData(42)]
     public async Task RoleLessClient_UndefinedMode_IsRefused_FailClosed(int undefinedMode)
     {
-        // A mode outside the enum (a numeric environment variable set outside the chart) never turns the check off.
-        (await Allows(Caller(CommonConstants.OctoApiFullAccess), (RtDefaultWriteMode)undefinedMode)).Should().BeFalse();
+        // A mode outside the enum (a numeric environment variable set outside the chart) never turns the check off,
+        // and the refusal is logged like an Enforce refusal.
+        var capture = new CapturingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(capture));
+        AddPolicies(services, (RtDefaultWriteMode)undefinedMode);
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(Caller(CommonConstants.OctoApiFullAccess), AssetRepositoryServiceConstants.ImportRtPolicy);
+
+        result.Succeeded.Should().BeFalse();
+        capture.Warnings.Should().ContainSingle().Which.Should().StartWith("Default writer rule (Enforce, refused)");
     }
 
     [Fact]
