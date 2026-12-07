@@ -13,7 +13,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     AB#10636: the log-first line of a mutation without the full-access scope names the caller's client, never its
+///     The log-first line of a mutation without the full-access scope names the caller's client, never its
 ///     subject - for a user token and for a client-credentials token.
 /// </summary>
 public class MutationScopeListenerNoSubjectLogTests

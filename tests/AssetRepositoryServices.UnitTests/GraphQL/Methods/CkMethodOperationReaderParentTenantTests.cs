@@ -229,4 +229,38 @@ public class CkMethodOperationReaderParentTenantTests
         (await Reader(new Hierarchy()).GetAsync(Child, service, operationId, TestContext.Current.CancellationToken))
             .OperationId.Should().Be(operationId);
     }
+
+    [Fact]
+    public async Task ParentPathLine_NamesTheClient_NeverTheSubject()
+    {
+        var id = await CreateAsync(Child, Dump, ParentAdminSub);
+        var logger = new CapturingLogger();
+        var reader = new CkMethodOperationReader(_store, Options.Create(new CkMethodAuthorizationOptions()), logger,
+            new Hierarchy());
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim("sub", ParentAdminSub), new Claim("scope", "octo_api"), new Claim("tenant_id", Parent),
+                new Claim("client_id", "octo-studio"), new Claim("role", CkParentTenantAdministrationMethods.RequiredRole)
+            }, "test"));
+
+        (await reader.GetAsync(Child, user, id, TestContext.Current.CancellationToken)).OperationId.Should().Be(id);
+
+        logger.Lines.Should().ContainSingle(l => l.Contains("parent-tenant administration rule"))
+            .Which.Should().Contain("client 'octo-studio'").And.NotContain(ParentAdminSub);
+        logger.Lines.Should().NotContain(l => l.Contains(ParentAdminSub));
+    }
+
+    private sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger<CkMethodOperationReader>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception));
+    }
 }

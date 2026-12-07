@@ -156,7 +156,7 @@ public class BlueprintsControllerUpgradeGuardTests
         var warning = _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
         warning.Should().Contain("sbeg").And.Contain("user token of client 'octo-studio'")
             .And.Contain("EnergyCommunity.Registration-2.8.0").And.Contain("Basic-2.4.0").And.Contain(Target);
-        // AB#10636: the line names the client, never the sub or the user's name.
+        // The line names the client, never the sub or the user's name.
         warning.Should().NotContain("user-4711").And.NotContain("Ada Admin");
     }
 

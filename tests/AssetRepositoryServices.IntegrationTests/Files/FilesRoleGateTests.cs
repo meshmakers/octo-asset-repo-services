@@ -330,7 +330,7 @@ public class FilesRoleGateTests : IAsyncLifetime
 
         var mine = seen.Where(m => ((string?)m.Tags["account"])?.EndsWith(suffix, StringComparison.Ordinal) == true).ToList();
         mine.Should().OnlyContain(m => m.Value == 1 && (string?)m.Tags["tenant_id"] == Repository.TenantId);
-        // The account label names the OAuth client of the token, never the user's sub (AB#10636).
+        // The account label names the OAuth client of the token, never the user's sub.
         mine.Select(m => ((string?)m.Tags["account"], (string?)m.Tags["action"])).Should().BeEquivalentTo(new[]
         {
             ("app-nobody-" + suffix, "read"),

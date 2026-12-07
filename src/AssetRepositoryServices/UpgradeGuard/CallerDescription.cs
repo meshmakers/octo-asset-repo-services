@@ -5,8 +5,8 @@ using Meshmakers.Octo.Runtime.Contracts;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.UpgradeGuard;
 
 /// <summary>
-///     The caller of a forced breaking CK update or a refused service-managed import as its warning line names it
-///     (AB#10636): the token kind and the client id through the engine's shared rule (<see cref="RtLoggableCaller" />:
+///     The caller of a forced breaking CK update or a refused service-managed import as its warning line names it:
+///     the token kind and the client id through the engine's shared rule (<see cref="RtLoggableCaller" />:
 ///     exactly the <c>client_id</c> claim, sanitized, <c>none</c> when missing). Never the <c>sub</c>, a user's name or a
 ///     token.
 /// </summary>

@@ -252,7 +252,7 @@ public sealed class RuntimeQueryGuardTests : IDisposable
         var message = _logger.Entries[0].Message;
         message.Should().Contain(CkTypeId).And.Contain(TenantId).And.Contain("client studio").And.Contain("ListMessages")
             .And.Contain("NoFirst");
-        // AB#10636: the inventory line names the client, never the subject.
+        // The inventory line names the client, never the subject.
         message.Should().NotContain("subject-1").And.NotContain("subject");
         _measurements.Should().ContainSingle();
         _measurements[0].Value.Should().Be(1);

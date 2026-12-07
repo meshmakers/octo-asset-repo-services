@@ -60,7 +60,7 @@ internal class MutationScopeListener(
             return Task.CompletedTask;
         }
 
-        // AB#10636: the line names the client through the engine's shared rule, never the subject.
+        // The line names the client through the engine's shared rule, never the subject.
         var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
         if (options.Value.EnforceMutationScope)
         {

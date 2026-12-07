@@ -116,7 +116,7 @@ internal sealed class StreamDataReadRoleGate
         }
 
         // The subject only keys the warn interval; the lines name the client through the engine's shared rule,
-        // never the subject, a token, a name or an e-mail address (AB#10636).
+        // never the subject, a token, a name or an e-mail address.
         var subject = user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         var clientId = user.FindFirst("client_id")?.Value;
         var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));

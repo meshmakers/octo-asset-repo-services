@@ -49,7 +49,7 @@ internal static class FilesAccessMetrics
             new KeyValuePair<string, object?>("action", action));
 
     /// <summary>
-    ///     Counts one tenant-mismatch refusal (AB#6579). Carries only the <c>action</c> label: tenant and client
+    ///     Counts one tenant-mismatch refusal. Carries only the <c>action</c> label: tenant and client
     ///     come from an unauthenticated-by-us route / foreign token and would make the cardinality attacker
     ///     controlled; they are in the warning log line instead.
     /// </summary>

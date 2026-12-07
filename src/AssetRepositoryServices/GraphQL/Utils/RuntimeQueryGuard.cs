@@ -181,7 +181,7 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
 ///     </para>
 ///     <para>
 ///         <c>Warn</c> logs one warning per unbounded query (tenant, CK type, requested size, client id, operation
-///         name, entry point); the log carries ids only, never a token, a user name or the <c>sub</c> (AB#10636).
+///         name, entry point); the log carries ids only, never a token, a user name or the <c>sub</c>.
 ///     </para>
 /// </remarks>
 internal sealed class RuntimeQueryGuard
@@ -267,7 +267,7 @@ internal sealed class RuntimeQueryGuard
         var tenantId = userContext?.TenantId ?? string.Empty;
         var user = userContext?.User ?? context.User;
         var clientId = user?.FindFirst("client_id")?.Value;
-        // AB#10636: the line names the client through the engine's shared rule, never the subject.
+        // The line names the client through the engine's shared rule, never the subject.
         var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
         var ckTypeId = GetCkTypeId(context, entryPoint);
         var mode = options.Mode == RuntimeQueryGuardMode.Enforce ? "enforce" : "warn";

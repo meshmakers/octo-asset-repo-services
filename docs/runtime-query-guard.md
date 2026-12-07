@@ -73,7 +73,7 @@ Log line of a navigation (the field path uses field names, not aliases):
 ```
 Unbounded nested navigation (NoFirst) at runtime.basicEnergyCommunity.items.children on CK type System/Entity-2 in tenant
 <tenant>: requested first (null), keys (null), limit 1000, entry point NestedTypedNavigation, operation Communities, client
-octo-studio, subject …, mode warn, error id 3f2c…
+octo-studio, mode warn, error id 3f2c…
 ```
 
 The metric is the same counter with the same labels; `ck_type` is the navigation's target type (for typed navigations the
@@ -187,11 +187,12 @@ The options are read per query (`IOptionsMonitor`).
 
 ## Log and metric
 
-Warning (one per unbounded query, ids only, never a token or a user name):
+Warning (one per unbounded query, ids only, never a token, a user name or the subject `sub`; the client is the token's
+`client_id`, `none` when missing):
 
 ```
 Unbounded runtime-entity query (NoFirst) on CK type Basic.Energy/EdaMessage-1 in tenant sbeg: requested first (null),
-keys (null), limit 1000, entry point TypedEntities, operation ListMessages, client octo-mcp, subject …, mode warn,
+keys (null), limit 1000, entry point TypedEntities, operation ListMessages, client octo-mcp, mode warn,
 error id 3f2c…
 ```
 

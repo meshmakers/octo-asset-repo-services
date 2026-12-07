@@ -115,7 +115,7 @@ public class StreamDataReadRoleGateTests
     [InlineData(StreamDataReadRoleEnforcementMode.Enforce)]
     public void NoRole_UserToken_LogsTheClient_NeverTheSubject(StreamDataReadRoleEnforcementMode mode)
     {
-        // AB#10636: a user token's line names its client, never its sub.
+        // A user token's line names its client, never its sub.
         _options.RoleEnforcement = mode;
         var user = Principal("MeterReporter", clientId: "octo-studio", subject: "6600000000000000000000ff");
 
