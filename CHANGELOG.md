@@ -10,6 +10,11 @@
   attributes twice (e.g. two `GrantScope` ids) is refused for every caller (`DuplicateGrantAttribute`); type and
   attribute ids are read with the engine's `BlueprintSeedElementIds`, like the controller's seed comparison. Needs the
   engine of AB#6550 (merge order: engine, then this). Docs: `docs/blueprint-seed-guard.md`.
+  Every grant, for every caller, names only roles its own seed declares and never a platform role (the engine's shared
+  `BlueprintPlatformRoleNames`, also used by the communication controller): `PlatformRole`, `ForeignRole`,
+  `AmbiguousRole`, `EmptyRoleName` refuse the install with an error naming the role. An adapter reference of a
+  `ListedAdapters` grant that matches no adapter of the tenant is a warning of the install and update result
+  (`UnmatchedAdapterReference`, engine message 58; new `Services/BlueprintGrantAdapterLookup`).
 
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The

@@ -27,9 +27,17 @@ public class BlueprintPipelineRoleGrantSeedGuardTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly IHttpContextAccessor _accessor = A.Fake<IHttpContextAccessor>();
+    private readonly IBlueprintGrantAdapterLookup _adapters = A.Fake<IBlueprintGrantAdapterLookup>();
+
+    public BlueprintPipelineRoleGrantSeedGuardTests()
+    {
+        A.CallTo(() => _adapters.GetAdaptersAsync(A<string>._, A<CancellationToken>._))
+            .Returns(Task.FromResult<IReadOnlyList<BlueprintGrantAdapter>>(
+                [new BlueprintGrantAdapter("6a0e000000000000000a0001", "mesh-adapter")]));
+    }
 
     private BlueprintPipelineRoleGrantSeedGuard CreateGuard() =>
-        new(_accessor, NullLogger<BlueprintPipelineRoleGrantSeedGuard>.Instance);
+        new(_accessor, NullLogger<BlueprintPipelineRoleGrantSeedGuard>.Instance, _adapters);
 
     private static ClaimsPrincipal Caller(string tokenTenant, params string[] roles) =>
         new(new ClaimsIdentity(
@@ -55,6 +63,11 @@ public class BlueprintPipelineRoleGrantSeedGuardTests
             CkTypeId = new RtCkId<CkTypeId>(typeId),
             RtWellKnownName = "app-pipeline-grant"
         };
+        // The blueprint's own role (declared by the seed, see Seed), so the role rules pass unless a test changes them.
+        entity.Attributes.Add(new RtAttributeTcDto
+        {
+            Id = new RtCkId<CkAttributeId>("System.Communication/GrantedRoleNames"), Value = new List<object> { "ShopReader" }
+        });
         if (scope != null)
         {
             entity.Attributes.Add(new RtAttributeTcDto
@@ -73,8 +86,36 @@ public class BlueprintPipelineRoleGrantSeedGuardTests
             RequestedBlueprintId = new BlueprintId("App-1.0.0"),
             BlueprintId = new BlueprintId("App-1.0.0"),
             Operation = operation,
-            Entities = entities
+            // Every seed of these tests declares the role its grants name.
+            Entities = [..entities, SeedRoleEntity("ShopReader")]
         };
+
+    private static RtEntityTcDto SeedRoleEntity(string name, string? normalizedName = null, string? wellKnownName = null)
+    {
+        var entity = new RtEntityTcDto
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            CkTypeId = new RtCkId<CkTypeId>("System.Identity/Role"),
+            RtWellKnownName = wellKnownName ?? name
+        };
+        entity.Attributes.Add(new RtAttributeTcDto { Id = new RtCkId<CkAttributeId>("System/Name"), Value = name });
+        entity.Attributes.Add(new RtAttributeTcDto
+        {
+            Id = new RtCkId<CkAttributeId>("System.Identity/NormalizedName"),
+            Value = normalizedName ?? name.ToUpperInvariant()
+        });
+        return entity;
+    }
+
+    private static RtEntityTcDto WithRoles(RtEntityTcDto grant, params string[] roles)
+    {
+        grant.Attributes.RemoveAll(a => a.Id.ToString().EndsWith("GrantedRoleNames", StringComparison.Ordinal));
+        grant.Attributes.Add(new RtAttributeTcDto
+        {
+            Id = new RtCkId<CkAttributeId>("System.Communication/GrantedRoleNames"), Value = roles.Cast<object>().ToList()
+        });
+        return grant;
+    }
 
     [Theory]
     [InlineData(BlueprintSeedGuardOperation.Install)] // REST blueprints/apply, GraphQL blueprints.install
@@ -251,4 +292,174 @@ public class BlueprintPipelineRoleGrantSeedGuardTests
         refusals.Should().ContainSingle().Which.Reason.Should()
             .Be(BlueprintPipelineRoleGrantSeedGuard.UserManagementRequiredReason);
     }
+
+    // --- F1: a grant names only roles its own seed declares, never a platform role (every caller, every scope).
+
+    [Theory]
+    [InlineData("TenantAdmin")]
+    [InlineData("UserManagement")]
+    [InlineData("BlueprintManagement")]
+    [InlineData("CommunicationManagement")]
+    [InlineData("usermanagement")]
+    public async Task GrantNamingAPlatformRole_IsRefusedForAUserManagementCaller(string role)
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("ListedAdapters"), role)), Ct);
+
+        var refusal = Assert.Single(refusals);
+        Assert.Equal(BlueprintPipelineRoleGrantSeedGuard.PlatformRoleReason, refusal.Reason);
+        Assert.Contains(role, refusal.Message);
+    }
+
+    [Fact]
+    public async Task GrantNamingAPlatformRole_SeededByTheBlueprintItself_IsRefused()
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("ListedAdapters"), "UserManagement"),
+                SeedRoleEntity("UserManagement")), Ct);
+
+        Assert.Equal(BlueprintSeedGuardRefusalReasons(refusals), [BlueprintPipelineRoleGrantSeedGuard.PlatformRoleReason]);
+    }
+
+    [Fact]
+    public async Task GrantNamingALookAlikeRole_WhoseNormalizedNameIsAPlatformRole_IsRefused()
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("ListedAdapters"), "AppLook"),
+                SeedRoleEntity("AppLook", normalizedName: "USERMANAGEMENT")), Ct);
+
+        Assert.Equal(BlueprintSeedGuardRefusalReasons(refusals), [BlueprintPipelineRoleGrantSeedGuard.PlatformRoleReason]);
+    }
+
+    [Fact]
+    public async Task GrantNamingARoleTheSeedDoesNotDeclare_IsRefusedAsForeignRole()
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        // OtherAppReader is another blueprint's role (or a role of the tenant): this seed does not declare it.
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("AllAdapters"), "ShopReader", "OtherAppReader")),
+            Ct);
+
+        var refusal = Assert.Single(refusals);
+        Assert.Equal(BlueprintPipelineRoleGrantSeedGuard.ForeignRoleReason, refusal.Reason);
+        Assert.Contains("OtherAppReader", refusal.Message);
+    }
+
+    [Fact]
+    public async Task GrantNamingARoleTheSeedDeclaresTwice_IsRefusedAsAmbiguous()
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, Grant("ListedAdapters"), SeedRoleEntity("shopreader")), Ct);
+
+        Assert.Equal(BlueprintSeedGuardRefusalReasons(refusals), [BlueprintPipelineRoleGrantSeedGuard.AmbiguousRoleReason]);
+    }
+
+    [Fact]
+    public async Task GrantWithoutRoles_IsRefused()
+    {
+        GivenHttpCaller(Caller(TenantId, "UserManagement"));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("ListedAdapters"))), Ct);
+
+        Assert.Equal(BlueprintSeedGuardRefusalReasons(refusals), [BlueprintPipelineRoleGrantSeedGuard.EmptyRoleReason]);
+    }
+
+    [Fact]
+    public async Task RoleRefusals_AndTheCallerRefusal_AreAllReported()
+    {
+        GivenHttpCaller(Caller(TenantId));
+
+        var refusals = await CreateGuard().EvaluateAsync(
+            Seed(BlueprintSeedGuardOperation.Install, WithRoles(Grant("AllAdapters"), "TenantAdmin")), Ct);
+
+        Assert.Equal(
+            [BlueprintPipelineRoleGrantSeedGuard.PlatformRoleReason, BlueprintPipelineRoleGrantSeedGuard.UserManagementRequiredReason],
+            BlueprintSeedGuardRefusalReasons(refusals));
+    }
+
+    [Fact]
+    public void ControllerAndGuard_ShareOnePlatformRoleList()
+    {
+        foreach (var role in new[] { "TenantAdmin", "UserManagement", "BlueprintManagement", "StreamDataReader" })
+        {
+            Assert.True(BlueprintPlatformRoleNames.Contains(role));
+        }
+    }
+
+    // --- F2: an adapter reference that matches no adapter of the tenant is a warning of the install result.
+
+    private static RtEntityTcDto WithAdapters(RtEntityTcDto grant, params string[] references)
+    {
+        grant.Attributes.Add(new RtAttributeTcDto
+        {
+            Id = new RtCkId<CkAttributeId>("System.Communication/AdapterReferences"),
+            Value = references.Cast<object>().ToList()
+        });
+        return grant;
+    }
+
+    [Fact]
+    public async Task ListedGrant_UnmatchedAdapterReferences_AreReportedAsWarningsAndTheSeedPasses()
+    {
+        GivenHttpCaller(Caller(TenantId));
+        var context = Seed(BlueprintSeedGuardOperation.Install,
+            WithAdapters(Grant("ListedAdapters"), "mesh-adapter", "6a0e000000000000000a0001", "NoSuchAdapter",
+                "6a0e000000000000000a0999"));
+
+        var refusals = await CreateGuard().EvaluateAsync(context, Ct);
+
+        Assert.Empty(refusals);
+        var warning = Assert.Single(context.Warnings);
+        Assert.Equal(BlueprintPipelineRoleGrantSeedGuard.UnmatchedAdapterReason, warning.Reason);
+        Assert.Contains("'NoSuchAdapter'", warning.Message);
+        Assert.Contains("'6a0e000000000000000a0999'", warning.Message);
+        Assert.DoesNotContain("'mesh-adapter'", warning.Message);
+    }
+
+    [Fact]
+    public async Task ListedGrant_AllReferencesMatch_NoWarning()
+    {
+        GivenHttpCaller(Caller(TenantId));
+        var context = Seed(BlueprintSeedGuardOperation.Install, WithAdapters(Grant("ListedAdapters"), "mesh-adapter"));
+
+        Assert.Empty(await CreateGuard().EvaluateAsync(context, Ct));
+        Assert.Empty(context.Warnings);
+    }
+
+    [Fact]
+    public async Task ListedGrant_AdaptersUnreadable_WarnsAndDoesNotRefuse()
+    {
+        GivenHttpCaller(Caller(TenantId));
+        A.CallTo(() => _adapters.GetAdaptersAsync(A<string>._, A<CancellationToken>._))
+            .Throws(new InvalidOperationException("mongo down"));
+        var context = Seed(BlueprintSeedGuardOperation.Install, WithAdapters(Grant("ListedAdapters"), "mesh-adapter"));
+
+        Assert.Empty(await CreateGuard().EvaluateAsync(context, Ct));
+        Assert.Equal(BlueprintPipelineRoleGrantSeedGuard.AdaptersUnreadableReason, Assert.Single(context.Warnings).Reason);
+    }
+
+    [Fact]
+    public async Task RefusedSeed_IsNotCheckedForAdapters()
+    {
+        GivenHttpCaller(Caller(TenantId));
+        var context = Seed(BlueprintSeedGuardOperation.Install,
+            WithAdapters(WithRoles(Grant("ListedAdapters"), "TenantAdmin"), "NoSuchAdapter"));
+
+        Assert.NotEmpty(await CreateGuard().EvaluateAsync(context, Ct));
+        Assert.Empty(context.Warnings);
+        A.CallTo(() => _adapters.GetAdaptersAsync(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    private static List<string> BlueprintSeedGuardRefusalReasons(IReadOnlyList<BlueprintSeedGuardRefusal> refusals) =>
+        refusals.Select(r => r.Reason).ToList();
 }

@@ -31,7 +31,8 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
 /// </remarks>
 internal sealed class BlueprintPipelineRoleGrantSeedGuard(
     IHttpContextAccessor httpContextAccessor,
-    ILogger<BlueprintPipelineRoleGrantSeedGuard> logger) : IBlueprintSeedGuard
+    ILogger<BlueprintPipelineRoleGrantSeedGuard> logger,
+    IBlueprintGrantAdapterLookup adapterLookup) : IBlueprintSeedGuard
 {
     /// <summary>Model of the grant type.</summary>
     internal const string GrantModelName = "System.Communication";
@@ -51,10 +52,36 @@ internal sealed class BlueprintPipelineRoleGrantSeedGuard(
     /// <summary>Reason code when a grant entity sets one of its attributes more than once.</summary>
     internal const string DuplicateAttributeReason = "DuplicateGrantAttribute";
 
+    /// <summary>Reason code when a grant names a platform role.</summary>
+    internal const string PlatformRoleReason = "PlatformRole";
+
+    /// <summary>Reason code when a grant names a role the same seed does not declare.</summary>
+    internal const string ForeignRoleReason = "ForeignRole";
+
+    /// <summary>Reason code when a grant names a role the seed declares more than once.</summary>
+    internal const string AmbiguousRoleReason = "AmbiguousRole";
+
+    /// <summary>Reason code when a grant names no role.</summary>
+    internal const string EmptyRoleReason = "EmptyRoleName";
+
+    /// <summary>Reason code of the warning for an adapter reference that matches no adapter of the tenant.</summary>
+    internal const string UnmatchedAdapterReason = "UnmatchedAdapterReference";
+
+    /// <summary>Reason code of the warning when the tenant's adapters could not be read.</summary>
+    internal const string AdaptersUnreadableReason = "AdaptersUnreadable";
+
+    /// <summary>Element name of the attribute that lists the granted roles.</summary>
+    internal const string RolesAttributeName = "GrantedRoleNames";
+
+    /// <summary>Element name of the attribute that lists the adapters of a ListedAdapters grant.</summary>
+    internal const string AdapterReferencesAttributeName = "AdapterReferences";
+
+    private const string IdentityModelName = "System.Identity";
+    private const string RoleTypeName = "Role";
     private const string TenantIdClaimType = "tenant_id";
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<BlueprintSeedGuardRefusal>> EvaluateAsync(BlueprintSeedGuardContext context,
+    public async Task<IReadOnlyList<BlueprintSeedGuardRefusal>> EvaluateAsync(BlueprintSeedGuardContext context,
         CancellationToken cancellationToken = default)
     {
         var grants = context.Entities
@@ -62,7 +89,7 @@ internal sealed class BlueprintPipelineRoleGrantSeedGuard(
             .ToList();
         if (grants.Count == 0)
         {
-            return Task.FromResult<IReadOnlyList<BlueprintSeedGuardRefusal>>([]);
+            return [];
         }
 
         // Fail closed for every caller: a grant that sets an attribute twice cannot be judged.
@@ -80,34 +107,174 @@ internal sealed class BlueprintPipelineRoleGrantSeedGuard(
 
         if (duplicateRefusals.Count > 0)
         {
-            return Task.FromResult<IReadOnlyList<BlueprintSeedGuardRefusal>>(duplicateRefusals);
+            return duplicateRefusals;
+        }
+
+        // Every grant, whatever its scope and caller: only the blueprint's own roles, never a platform role.
+        var refusals = new List<BlueprintSeedGuardRefusal>();
+        var seedRoles = context.Entities
+            .Where(e => BlueprintSeedElementIds.IsType(e, IdentityModelName, RoleTypeName))
+            .Select(SeedRole.From)
+            .ToList();
+        foreach (var grant in grants)
+        {
+            refusals.AddRange(JudgeRoles(grant, seedRoles).Select(r => Refusal(context, grant, r.Reason, r.Message)));
         }
 
         var allAdapterGrants = grants.Where(IsAllAdaptersGrant).ToList();
-        if (allAdapterGrants.Count == 0)
+        if (allAdapterGrants.Count > 0)
         {
-            return Task.FromResult<IReadOnlyList<BlueprintSeedGuardRefusal>>([]);
+            var principal = httpContextAccessor.HttpContext?.User;
+            var reason = CallerVerdict(principal, context.TenantId);
+            if (reason == null)
+            {
+                logger.LogInformation(
+                    "Blueprint {BlueprintId} declares {Count} pipeline role grant(s) for all adapters of tenant {TenantId}; the caller holds UserManagement",
+                    context.BlueprintId, allAdapterGrants.Count, context.TenantId);
+            }
+            else
+            {
+                refusals.AddRange(allAdapterGrants.Select(e => Refusal(context, e, reason,
+                    reason == NoTenantCallerReason
+                        ? "a pipeline role grant for all adapters can only be installed by a caller of the tenant that holds " +
+                          $"'{CommonConstants.UserManagementRole}'; this operation has no such caller (for example a tenant " +
+                          "create or a background apply). Install the blueprint in the tenant itself."
+                        : $"a pipeline role grant for all adapters needs the role '{CommonConstants.UserManagementRole}' " +
+                          "(the grant reaches the service account every pipeline of an adapter shares). Ask a user " +
+                          "administrator to install it, or declare the adapters the grant is for (ListedAdapters).")));
+            }
         }
 
-        var principal = httpContextAccessor.HttpContext?.User;
-        var reason = CallerVerdict(principal, context.TenantId);
-        if (reason == null)
+        if (refusals.Count == 0)
         {
-            logger.LogInformation(
-                "Blueprint {BlueprintId} declares {Count} pipeline role grant(s) for all adapters of tenant {TenantId}; the caller holds UserManagement",
-                context.BlueprintId, allAdapterGrants.Count, context.TenantId);
-            return Task.FromResult<IReadOnlyList<BlueprintSeedGuardRefusal>>([]);
+            await ReportUnmatchedAdaptersAsync(context, grants, cancellationToken).ConfigureAwait(false);
         }
 
-        IReadOnlyList<BlueprintSeedGuardRefusal> refusals = allAdapterGrants.Select(e => Refusal(context, e, reason,
-            reason == NoTenantCallerReason
-                ? "a pipeline role grant for all adapters can only be installed by a caller of the tenant that holds " +
-                  $"'{CommonConstants.UserManagementRole}'; this operation has no such caller (for example a tenant " +
-                  "create or a background apply). Install the blueprint in the tenant itself."
-                : $"a pipeline role grant for all adapters needs the role '{CommonConstants.UserManagementRole}' " +
-                  "(the grant reaches the service account every pipeline of an adapter shares). Ask a user " +
-                  "administrator to install it, or declare the adapters the grant is for (ListedAdapters).")).ToList();
-        return Task.FromResult(refusals);
+        return refusals;
+    }
+
+    /// <summary>
+    ///     The refusals of one grant's role list: an empty list, a platform role (by the name the grant uses, or by the
+    ///     name, normalized name or well-known name of the seed role it resolves to), a role the same seed does not
+    ///     declare (another blueprint's role, a role of the tenant) and a name that matches more than one seed role. The
+    ///     communication controller judges the grant again with the same platform list before it materialises a role.
+    /// </summary>
+    internal static IReadOnlyList<(string Role, string Reason, string Message)> JudgeRoles(RtEntityTcDto grant,
+        IReadOnlyList<SeedRole> seedRoles)
+    {
+        var result = new List<(string, string, string)>();
+        var attributes = BlueprintSeedElementIds.FindAttributes(grant, GrantModelName, RolesAttributeName);
+        var names = attributes.Count == 0 ? [] : BlueprintSeedElementIds.ReadStrings(attributes[0].Value);
+        if (names.Count == 0)
+        {
+            result.Add((string.Empty, EmptyRoleReason,
+                "the pipeline role grant names no role. Declare the roles of this blueprint it hands out."));
+            return result;
+        }
+
+        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (BlueprintPlatformRoleNames.Contains(name))
+            {
+                result.Add((name, PlatformRoleReason,
+                    $"the pipeline role grant names '{name}', a platform role; a blueprint grant can never hand it out."));
+                continue;
+            }
+
+            var key = name.ToUpperInvariant();
+            var matches = seedRoles
+                .Where(r => r.Name?.ToUpperInvariant() == key || r.NormalizedName?.ToUpperInvariant() == key)
+                .ToList();
+            if (matches.Count == 0)
+            {
+                result.Add((name, ForeignRoleReason,
+                    $"the pipeline role grant names '{name}', a role this blueprint's seed does not declare; a grant may " +
+                    "only name roles of its own blueprint."));
+                continue;
+            }
+
+            if (matches.Count > 1)
+            {
+                result.Add((name, AmbiguousRoleReason,
+                    $"the pipeline role grant names '{name}', and the seed declares {matches.Count} roles of that name; " +
+                    "a grant needs exactly one."));
+                continue;
+            }
+
+            var role = matches[0];
+            if (BlueprintPlatformRoleNames.Contains(role.Name) ||
+                BlueprintPlatformRoleNames.Contains(role.NormalizedName) ||
+                BlueprintPlatformRoleNames.Contains(role.WellKnownName))
+            {
+                result.Add((name, PlatformRoleReason,
+                    $"the pipeline role grant names '{name}', a seed role that carries the name of a platform role " +
+                    $"(name '{role.Name}', normalized name '{role.NormalizedName}'); a blueprint grant can never hand it out."));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    ///     A warning for every adapter reference of a ListedAdapters grant that matches no adapter of the tenant now (by
+    ///     rtId or well-known name). The grant is installed anyway: the communication controller grants the role as soon
+    ///     as such an adapter exists, and reports the reference on its passes until then.
+    /// </summary>
+    private async Task ReportUnmatchedAdaptersAsync(BlueprintSeedGuardContext context,
+        IReadOnlyList<RtEntityTcDto> grants, CancellationToken cancellationToken)
+    {
+        var listed = grants
+            .Where(g => !IsAllAdaptersGrant(g))
+            .Select(g => (Grant: g, References: ReadAdapterReferences(g)))
+            .Where(x => x.References.Count > 0)
+            .ToList();
+        if (listed.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<BlueprintGrantAdapter>? adapters;
+        try
+        {
+            adapters = await adapterLookup.GetAdaptersAsync(context.TenantId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogWarning(e,
+                "The adapters of tenant {TenantId} could not be read for the role grants of blueprint {BlueprintId}",
+                context.TenantId, context.BlueprintId);
+            adapters = null;
+        }
+
+        foreach (var (grant, references) in listed)
+        {
+            if (adapters == null)
+            {
+                context.AddWarning(Refusal(context, grant, AdaptersUnreadableReason,
+                    "the adapters of the tenant could not be read, so the adapter references of the pipeline role grant " +
+                    "were not checked; the role-grant status of the communication controller reports a reference that " +
+                    "matches no adapter."));
+                continue;
+            }
+
+            var unmatched = references
+                .Where(r => !adapters.Any(a => string.Equals(a.RtId, r, StringComparison.Ordinal) ||
+                                               string.Equals(a.WellKnownName, r, StringComparison.Ordinal)))
+                .ToList();
+            if (unmatched.Count > 0)
+            {
+                context.AddWarning(Refusal(context, grant, UnmatchedAdapterReason,
+                    $"the pipeline role grant names adapter(s) {string.Join(", ", unmatched.Select(r => $"'{r}'"))} that " +
+                    "match no adapter of this tenant (by rtId or well-known name); nothing is granted for them until such " +
+                    "an adapter exists."));
+            }
+        }
+    }
+
+    private static IReadOnlyList<string> ReadAdapterReferences(RtEntityTcDto grant)
+    {
+        var attributes = BlueprintSeedElementIds.FindAttributes(grant, GrantModelName, AdapterReferencesAttributeName);
+        return attributes.Count == 0 ? [] : BlueprintSeedElementIds.ReadStrings(attributes[0].Value);
     }
 
     private static BlueprintSeedGuardRefusal Refusal(BlueprintSeedGuardContext context, RtEntityTcDto entity,
@@ -167,4 +334,17 @@ internal sealed class BlueprintPipelineRoleGrantSeedGuard(
         long key => key != 0,
         _ => true
     };
+
+    /// <summary>A <c>System.Identity/Role</c> entity of the seed: name, normalized name and well-known name.</summary>
+    internal sealed record SeedRole(string? Name, string? NormalizedName, string? WellKnownName)
+    {
+        /// <summary>Reads the role from its seed entity (attributes qualified or not, versions ignored).</summary>
+        public static SeedRole From(RtEntityTcDto entity) => new(
+            Text(BlueprintSeedElementIds.FindAttributes(entity, "System", "Name")),
+            Text(BlueprintSeedElementIds.FindAttributes(entity, IdentityModelName, "NormalizedName")),
+            entity.RtWellKnownName);
+
+        private static string? Text(IReadOnlyList<RtAttributeTcDto> attributes) =>
+            attributes.Count == 0 ? null : attributes[0].Value?.ToString()?.Trim();
+    }
 }
