@@ -74,26 +74,31 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
         var graphQlUserContext = (GraphQlUserContext)ctx.UserContext;
         var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
         var offset = ctx.GetOffset();
+        // totalCount and/or pageInfo alone ask for the count-only form (take 0), which loads no association record.
+        var take = ctx.GetAssociationTake();
 
         var queryOptions =
             RtAssociationExtendedQueryOptions.Create(direction, ckAssociationRoleId, relatedRtCkTypeId,
-                relatedRtId, offset, ctx.First);
+                relatedRtId, offset, take);
 
         // Create a unique cache key for this batch loader based on all query parameters (AB#4532).
         // GetOrAddBatchLoader ignores the delegate of subsequent calls with the same key, so a key
         // missing roleId/relatedRtCkId/relatedRtId/paging would silently apply the first selection's
         // arguments to every definitions selection of the same type and direction.
         var cacheKey =
-            $"GenericAssocDefs_{ctx.Source.RtEntityDto.CkTypeId}_{direction}_{ckAssociationRoleId}_{relatedRtCkTypeId}_{relatedRtId}_{offset}_{ctx.First}";
+            $"GenericAssocDefs_{ctx.Source.RtEntityDto.CkTypeId}_{direction}_{ckAssociationRoleId}_{relatedRtCkTypeId}_{relatedRtId}_{offset}_{take}";
 
         var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtAssociation>>(
             cacheKey, async rtEntityIds =>
                 await tenantRepository.GetRtAssociationsAsync(sessionAccessor.Session, rtEntityIds, queryOptions));
         var dataLoaderResult = loader.LoadAsync(ctx.Source.RtEntityDto.ToRtEntityId());
 
-        return dataLoaderResult.Then(resultSet => ConnectionUtils.ToOctoConnection(
-            resultSet.Items.Select(RtAssociationDtoType.CreateRtAssociationDto), ctx,
-            resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0, (int)resultSet.TotalCount));
+        return dataLoaderResult.Then(resultSet => take == 0
+            ? ConnectionUtils.ToCountOnlyOctoConnection<RtAssociationDto, RtEntityGenericAssociation>(ctx,
+                resultSet.TotalCount)
+            : ConnectionUtils.ToOctoConnection(
+                resultSet.Items.Select(RtAssociationDtoType.CreateRtAssociationDto), ctx,
+                resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0, (int)resultSet.TotalCount));
     }
 
     private object ResolveGenericRtAssociationTargetsQuery(IResolveConnectionContext<RtEntityGenericAssociation> ctx)

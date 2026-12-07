@@ -124,25 +124,27 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
     }
 
     /// <summary>
-    ///     AB#8895: the rows of a simple query that only ask for <c>totalCount</c> are counted on the server by
-    ///     <see cref="ITenantRepository.CountRtEntitiesGraphByTypeAsync" /> without loading any document. Returns null
-    ///     when the item query has to run: another field is selected, or the query aggregates (its count is the
-    ///     number of result rows, not of entities).
+    ///     The rows of a simple query whose selection needs no row - <c>totalCount</c> and/or <c>pageInfo</c> (and
+    ///     <c>__typename</c>), see <see cref="ResolveConnectionContextExtensions.IsCountOrPageInfoOnlySelected" /> - are
+    ///     counted on the server by <see cref="ITenantRepository.CountRtEntitiesGraphByTypeAsync" /> without loading
+    ///     any document; <c>pageInfo</c> follows from that total and the paging arguments, as the item selection reports
+    ///     it (<see cref="ConnectionUtils.ToCountOnlyOctoConnection{TSource, TParent}" />). Returns null when the item
+    ///     query has to run: another field is selected, or the query aggregates (its count is the number of result
+    ///     rows, not of entities). Used by the rows of persisted and of transient queries.
     /// </summary>
-    internal static async Task<Connection<RtSimpleQueryRowDto>?> TryCountRowsAsync<TSource>(
+    internal static async Task<OctoConnection<RtSimpleQueryRowDto>?> TryCountRowsAsync<TSource>(
         IResolveConnectionContext<TSource> context, ITenantRepository tenantRepository, IOctoSession session,
         RtCkId<CkTypeId> ckTypeId, RtEntityQueryOptions queryOptions, ICollection<NavigationPair> navigationPairs,
         bool isAggregationQuery)
     {
-        if (isAggregationQuery || !context.IsTotalCountOnlySelected())
+        if (isAggregationQuery || !context.IsCountOrPageInfoOnlySelected())
         {
             return null;
         }
 
         var totalCount = await tenantRepository.CountRtEntitiesGraphByTypeAsync(session, ckTypeId, queryOptions,
             navigationPairs);
-        return ConnectionUtils.ToConnection(new List<RtSimpleQueryRowDto>(), context, 0,
-            (int)Math.Min(totalCount, int.MaxValue), strictCheck: false);
+        return ConnectionUtils.ToCountOnlyOctoConnection<RtSimpleQueryRowDto, TSource>(context, totalCount);
     }
 
     private async Task<object?> ResolveRtQueryRowsAsync(IResolveConnectionContext<RtQueryDto?> context)

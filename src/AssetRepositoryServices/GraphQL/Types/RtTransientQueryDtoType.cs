@@ -176,6 +176,16 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
                 queryUserContext.QueryOptions.UseNavigationFilterMode(NavigationFilterMode.Include);
             }
 
+            // A selection of totalCount and/or pageInfo alone is answered from a server-side count; no row is loaded.
+            var countOnly = await RtQueryDtoType.TryCountRowsAsync(context, tenantRepository, sessionAccessor.Session,
+                rtTransientQueryDto.AssociatedCkTypeId, queryUserContext.QueryOptions, roleIdDirectionPairs,
+                queryUserContext.QueryType != QueryType.Standard);
+            if (countOnly != null)
+            {
+                _logger.LogDebug("GraphQL query handling returning the total count only");
+                return countOnly;
+            }
+
             // AB#8896: the rows of a standard query are counted only when the selection needs the total.
             var resultSet = await tenantRepository.GetRtEntitiesGraphByTypeAsync(sessionAccessor.Session,
                 rtTransientQueryDto.AssociatedCkTypeId, queryUserContext.QueryOptions,

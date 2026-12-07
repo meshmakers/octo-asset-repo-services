@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **The rows of a persisted or transient query and the `definitions` navigation load nothing for a count or pageInfo
+  selection (AB#10389).** A `rows` selection of `totalCount`, `pageInfo` and/or `__typename` without items - persisted
+  (`runtime.runtimeQuery(…).items.rows`) and transient (`transientQuery.simple(…).items.rows`) - is answered from the
+  server-side count; before, only `totalCount` alone was, and `pageInfo` alone loaded every row while the runtime query
+  guard rated it bounded. Its `pageInfo` equals the one of the item selection for the same paging arguments. The guard
+  now rates every other `rows` selection of a simple query like `items`, so a simple transient query's `aggregation` or
+  `fieldAggregations` alone without `first` is unbounded: **a caller-visible contract change once `Enforce` is on**
+  (warning and metric in `Warn`). `associations { definitions(…) }` with such a selection asks the engine for the
+  count-only form (take 0); with the engine package of AB#8793 (octo-construction-kit-engine, merged first) the
+  association records are counted on the server instead of loaded (`docs/runtime-query-guard.md`).
+
+- **Tests: the Studio data flow list over a data flow of 1000 pipelines (AB#10433).** The nested connections
+  `executedBy`, `statisticsForPipeline(first: 1)` and `executedPipeline(first: 20, sortOrder)` (each with `ckTypeIds`)
+  cost the same MongoDB commands for 2 and for 8 pipelines, and a flow of 1000 pipelines costs no command per pipeline
+  (only cursor continuations beyond a flow of 3); the 1000-pipeline page
+  answers every pipeline as the same query for that pipeline alone, and two cursor pages equal the whole page
+  (`DataFlowListBatchingTests`, real System.Communication model). The per-origin batch loaders were fixed by the content
+  key of the nested navigations (`QueryOptionsBatchKey`, AB#10285); no code change.
+
 - **Refusals of the deploy-deciding communication types are logged.** With
   `DataPermissions:DefaultWriters:TypeRolesMode=Enforce` (or `CommunicationWriteAuthorization:Mode=Enforce`) a refused
   write (`CommunicationManagementRequired`) now writes a warning to the service log

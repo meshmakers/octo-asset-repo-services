@@ -5,6 +5,7 @@ using global::GraphQL.Types;
 using GraphQLParser.AST;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -119,6 +120,30 @@ public class TotalCountOnlyRoutingTests
         connection.Edges.Should().BeEmpty();
         A.CallTo(() => _repository.CountRtEntitiesGraphByTypeAsync(_session, CkTypeId, options, pairs))
             .MustHaveHappenedOnceExactly();
+        A.CallTo(() => _repository.GetRtEntitiesGraphByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+            A<RtEntityQueryOptions>._, A<ICollection<NavigationPair>>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData("pageInfo")]
+    [InlineData("__typename")]
+    [InlineData("totalCount", "pageInfo", "__typename")]
+    public async Task PersistentQueryRows_PageInfoOrTypeNameWithoutItems_CountAndFetchNoEntity(
+        params string[] selection)
+    {
+        var options = RtEntityQueryOptions.Create();
+        var pairs = new List<NavigationPair>();
+        A.CallTo(() => _repository.CountRtEntitiesGraphByTypeAsync(_session, CkTypeId, options, pairs))
+            .Returns(5L);
+
+        var connection = await RtQueryDtoType.TryCountRowsAsync(Context<RtQueryDto?>(selection), _repository,
+            _session, CkTypeId, options, pairs, isAggregationQuery: false);
+
+        connection.Should().NotBeNull();
+        connection!.TotalCount.Should().Be(5);
+        connection.Edges.Should().BeEmpty();
+        connection.PageInfo!.HasNextPage.Should().BeFalse("without 'first' the page covers every row");
+        connection.PageInfo.EndCursor.Should().Be(ConnectionUtils.OffsetToCursor(4));
         A.CallTo(() => _repository.GetRtEntitiesGraphByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
             A<RtEntityQueryOptions>._, A<ICollection<NavigationPair>>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
     }

@@ -127,10 +127,17 @@ engine's `CalculateAggregations`), so they cannot be answered without loading th
 like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The aggregation and grouping aggregation queries of persisted and transient queries are not
 affected (their rows are aggregates).
 
-**Known gap: the `rows` of a persisted or transient query.** Only `totalCount` alone is answered by the server-side
-count there (`CountRtEntitiesGraphByTypeAsync`). A `rows` selection of `pageInfo` (or `__typename`) alone without `first`
-still runs the row query and loads every row, and the guard classifies it as bounded, so it raises no warning and no
-metric. Select `totalCount` alone to count rows, or page them with `first`.
+**The `rows` of a persisted or transient simple query** answer a selection of `totalCount`, `pageInfo` and/or
+`__typename` without items from the server-side count (`CountRtEntitiesGraphByTypeAsync`), with and without `first`; no
+row is loaded and `pageInfo` equals the one of the item selection for the same paging arguments. Every other `rows`
+selection runs the row query, so the guard classifies it like `items`: also `aggregation` or `fieldAggregations` of a
+simple transient query alone without `first` is unbounded (`NoFirst`, warned in `Warn`, refused with `ASSET1007` in
+`Enforce`). The aggregation and grouping aggregation queries stay `Aggregation` (bounded).
+
+**`associations { definitions(…) }`** (association records of a generic entity) with `totalCount` and/or `pageInfo`
+(or `__typename`) alone asks the engine for its count-only form (take 0): the records of every parent of the batch are
+counted on the server, none is loaded. With items, the engine still loads every matching record of the batch's parents
+and pages them in memory (also with `first`); that is a known limit tracked separately.
 
 ## Classification
 
@@ -216,8 +223,8 @@ the ASSET error family until a coded error contract exists; it moves there then.
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
 - Count: on an entity connection (top-level or nested) select only `totalCount` and/or `pageInfo` (no
-  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`). On the `rows` of a persisted or transient query
-  select `totalCount` alone.
+  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`); the same on the `rows` of a persisted or transient
+  query and on `definitions`.
 - Aggregate: an `aggregation` or `fieldAggregations` of an entity connection covers the loaded page; page it with `first`
   like `items`.
 
