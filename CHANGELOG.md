@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **AB#6550** (security) - a blueprint seed with a pipeline role grant for all adapters
+  (`System.Communication/PipelineRoleGrant`, scope `AllAdapters`) is installed, re-applied or updated only by a caller
+  of the target tenant that holds `UserManagement`; without such a caller (background apply, tenant create by a parent
+  administrator) the operation fails with engine message 57 and writes nothing. New
+  `Services/BlueprintPipelineRoleGrantSeedGuard` (the engine's `IBlueprintSeedGuard`). Needs the engine of AB#6550
+  (merge order: engine, then this). Docs: `docs/blueprint-seed-guard.md`.
+
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
   client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine
