@@ -116,7 +116,7 @@ public class ModelsController : ControllerBase
     [Route("ExportRtByQuery")]
     [Authorize(AssetRepositoryServiceConstants.TenantAssetApiReadOnlyPolicy)]
     [ProducesResponseType(typeof(TransferModelResponseDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> ExportRtByQueryAsync(
@@ -147,9 +147,9 @@ public class ModelsController : ControllerBase
                 await _exportRtByQueryCommandClient.GetResponse<JobCreatedResponse>(args);
             return Ok(new TransferModelResponseDto(r.JobId));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -169,7 +169,7 @@ public class ModelsController : ControllerBase
     [Route("ExportRtByDeepGraph")]
     [Authorize(AssetRepositoryServiceConstants.TenantAssetApiReadOnlyPolicy)]
     [ProducesResponseType(typeof(TransferModelResponseDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> ExportRtByDeepGraphAsync(
@@ -204,9 +204,9 @@ public class ModelsController : ControllerBase
                 await _exportRtByDeepGraphCommandClient.GetResponse<JobCreatedResponse>(args);
             return Ok(new TransferModelResponseDto(r.JobId));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -271,7 +271,7 @@ public class ModelsController : ControllerBase
     [Route("ImportRt")]
     [Authorize(AssetRepositoryServiceConstants.ImportRtPolicy)]
     [ProducesResponseType(typeof(TransferModelResponseDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> ImportRt([Required] ImportStrategyDto importStrategy, [Required] IFormFile file)
@@ -313,9 +313,9 @@ public class ModelsController : ControllerBase
                 await _importRtCommandClient.GetResponse<JobCreatedResponse>(args);
             return Ok(new TransferModelResponseDto(r.JobId));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -345,7 +345,8 @@ public class ModelsController : ControllerBase
     ///         <c>409 CK_UPGRADE_BLOCKED</c> (problem details with the structured blockers); no job is queued and
     ///         nothing is written. <c>forceBreakingUpdate=true</c> (form member) imports anyway, needs the data model
     ///         management policy (403 otherwise) and logs the blockers and the caller at WARN. A file that cannot be read
-    ///         is a 400; a guard failure is a 500 even when forced (fail closed).
+    ///         is a 400 whose body has <c>statusCode</c> 400 and names the failed schema rules; a guard failure is a
+    ///         500 even when forced (fail closed).
     ///     </para>
     ///     <para>
     ///         Requires the data model management policy (AB#8529): scope <c>octo_api</c> and the tenant role
@@ -360,7 +361,7 @@ public class ModelsController : ControllerBase
     [Route("ImportCk")]
     [Authorize(AssetRepositoryServiceConstants.DataModelManagementPolicy)]
     [ProducesResponseType(typeof(TransferModelResponseDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
@@ -431,9 +432,9 @@ public class ModelsController : ControllerBase
                 await _importCkCommandClient.GetResponse<JobCreatedResponse>(args);
             return Ok(new TransferModelResponseDto(r.JobId));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -598,9 +599,9 @@ public class ModelsController : ControllerBase
             var r = await _importCkCommandClient.GetResponse<JobCreatedResponse>(args);
             return Ok(new TransferModelResponseDto(r.JobId));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -679,9 +680,9 @@ public class ModelsController : ControllerBase
                 Blockers = blockers.ToList()
             });
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -757,9 +758,9 @@ public class ModelsController : ControllerBase
                 Blockers = blockers.ToList()
             });
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {
@@ -1016,9 +1017,9 @@ public class ModelsController : ControllerBase
 
             return Ok(new BatchImportResponseDto { JobId = r.JobId });
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException invalidRequest)
         {
-            return BadRequest(new InternalServerErrorDto(e.Message));
+            return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
         catch (Exception ex)
         {

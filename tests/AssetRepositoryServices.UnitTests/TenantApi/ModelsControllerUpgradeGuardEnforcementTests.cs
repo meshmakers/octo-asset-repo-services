@@ -433,7 +433,7 @@ public class ModelsControllerUpgradeGuardEnforcementTests
 
         var result = await _controller.ImportCk(Upload());
 
-        result.Should().BeOfType<BadRequestObjectResult>().Which.Value.Should().BeOfType<Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors.InternalServerErrorDto>()
+        result.Should().BeOfType<BadRequestObjectResult>().Which.Value.Should().BeOfType<Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors.OperationFailedErrorDto>()
             .Which.Message.Should().Contain("ck-basic-2.yaml");
         NothingMayHaveBeenWritten();
         A.CallTo(() => _libraryStatusService.EvaluateFileImportBlockersAsync(A<string>._,
