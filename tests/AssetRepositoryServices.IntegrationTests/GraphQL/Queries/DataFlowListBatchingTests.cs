@@ -93,9 +93,13 @@ public class DataFlowListBatchingTests
         Pipelines(small.Answer).Should().HaveCount(DataFlowListFixture.SmallFlowPipelineCount);
         _fixture.OutputHelper?.WriteLine(
             $"commands: 1000 pipelines {large.Commands}, {DataFlowListFixture.SmallFlowPipelineCount} pipelines {small.Commands}");
-        // One batch per read for 1000 pipelines as for 3. A read whose result exceeds the driver's first cursor batch
-        // (101 documents) continues with getMore, which the scope counts as well: at most a few per read (the
-        // children page and the three nested connections), never one per pipeline (that would be thousands).
+        // One batch per read for 1000 pipelines as for 3, but not exactly the same count: a read whose result exceeds
+        // the driver's first cursor batch (101 documents, then up to 16 MB per batch) continues with getMore, which
+        // the scope counts as well. The getMores grow with the number of documents a read returns, not with the
+        // number of pipelines, and stay at a few per read (the children page and the three nested connections; the
+        // fixed driver batch size cannot be pinned from here). A per-pipeline regression adds one command per
+        // pipeline and field - about 1000 to 3000 here - so this bound of +8 still fails on it. The exact equality
+        // per field shape is asserted for 2 vs 8 pipelines above, where no read exceeds the first batch.
         const int reads = 4;
         const int getMoresPerRead = 2;
         large.Commands.Should().BeLessThanOrEqualTo(small.Commands + reads * getMoresPerRead,

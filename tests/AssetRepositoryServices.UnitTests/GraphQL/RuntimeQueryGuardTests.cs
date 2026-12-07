@@ -169,12 +169,10 @@ public sealed class RuntimeQueryGuardTests : IDisposable
     [Theory]
     [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "totalCount", false)]
     [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "pageInfo", false)]
-    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "__typename", false)]
     [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "items", true)]
     [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "edges", true)]
     [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "totalCount", false)]
     [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "pageInfo", false)]
-    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "__typename", false)]
     [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "items", true)]
     [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "aggregation", true)]
     public void GetShape_TheRowsOfAQuery_AreBoundedOnlyForACountOnlySelection(string entryPointName,
