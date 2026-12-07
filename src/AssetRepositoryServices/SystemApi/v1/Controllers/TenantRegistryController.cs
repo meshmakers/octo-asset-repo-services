@@ -271,7 +271,10 @@ public class TenantRegistryReconcileInsertDto
     /// <summary>Database name.</summary>
     public required string DatabaseName { get; init; }
 
-    /// <summary>The tenant whose registry lists this tenant.</summary>
+    /// <summary>
+    ///     The parent id written into the platform row: always the system tenant (AB#10583); a claiming non-system
+    ///     parent is reported as an "unproven parent claim" conflict.
+    /// </summary>
     public required string ParentTenantId { get; init; }
 }
 

@@ -98,15 +98,20 @@ public class TenantRegistryReconcileEndpointTests(AssetRepoFixture fixture)
 
             var controller = CreateController(SystemAdmin());
 
+            // A parent-local row is only a claim (AB#10583): the lost row comes back under the system tenant and the
+            // parent's claim is reported for an operator to confirm.
             var dryRun = Report(await controller.ReconcileRegistry());
             dryRun.Applied.Should().BeFalse();
-            dryRun.Inserted.Should().ContainSingle(e => e.TenantId == lostId && e.ParentTenantId == parentId);
+            dryRun.Inserted.Should().ContainSingle(e => e.TenantId == lostId && e.ParentTenantId == SystemContext.TenantId);
+            dryRun.Conflicts.Should().Contain(c => c.TenantId == lostId && c.ParentTenantId == parentId &&
+                                                   c.Reason.StartsWith("unproven parent claim"));
             (await RegistryAsync()).Should().NotContain(t => t.TenantId == lostId, "a dry run writes nothing");
 
             var applied = Report(await controller.ReconcileRegistry(apply: true));
             applied.Applied.Should().BeTrue();
             applied.Inserted.Should().ContainSingle(e => e.TenantId == lostId);
-            (await RegistryAsync()).Should().ContainSingle(t => t.TenantId == lostId && t.ParentTenantId == parentId);
+            (await RegistryAsync()).Should()
+                .ContainSingle(t => t.TenantId == lostId && t.ParentTenantId == SystemContext.TenantId);
 
             var again = Report(await controller.ReconcileRegistry(apply: true));
             again.Inserted.Should().NotContain(e => e.TenantId == lostId);
@@ -120,6 +125,7 @@ public class TenantRegistryReconcileEndpointTests(AssetRepoFixture fixture)
         finally
         {
             await DropAsync(parent, lostId);
+            await DropAsync(SystemContext, lostId);
             await DropAsync(SystemContext, parentId);
         }
     }
