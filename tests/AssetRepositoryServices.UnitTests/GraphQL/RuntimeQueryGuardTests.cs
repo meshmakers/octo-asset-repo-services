@@ -148,12 +148,13 @@ public sealed class RuntimeQueryGuardTests : IDisposable
     [InlineData(nameof(RuntimeQueryEntryPoint.NestedTypedNavigation), "aggregation", true)]
     [InlineData(nameof(RuntimeQueryEntryPoint.NestedGenericAssociations), "fieldAggregations", true)]
     [InlineData(nameof(RuntimeQueryEntryPoint.NestedGenericTargets), "aggregation", true)]
-    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "aggregation", false)]
-    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "fieldAggregations", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "aggregation", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "fieldAggregations", true)]
     public void GetShape_AnAggregationOfAnEntityConnectionLoadsTheEntities(string entryPointName,
         string selectedField, bool expected)
     {
-        // Aggregation and fieldAggregations of an entity connection are computed from the loaded entities.
+        // Aggregation and fieldAggregations of an entity connection are computed from the loaded entities; the rows
+        // of a simple stored or transient query run the row query for every selection but a count-only one.
         var entryPoint = Enum.Parse<RuntimeQueryEntryPoint>(entryPointName);
         var context = Context(entryPoint, first: null, selected: selectedField);
 
@@ -161,6 +162,28 @@ public sealed class RuntimeQueryGuardTests : IDisposable
 
         shape.SelectsItems.Should().Be(expected);
         RuntimeQueryGuard.Classify(shape, 1000).Should().Be(expected
+            ? RuntimeQueryBoundReason.NoFirst
+            : RuntimeQueryBoundReason.NoItemsSelected);
+    }
+
+    [Theory]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "totalCount", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "pageInfo", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "items", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.PersistedQueryRows), "edges", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "totalCount", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "pageInfo", false)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "items", true)]
+    [InlineData(nameof(RuntimeQueryEntryPoint.TransientQueryRows), "aggregation", true)]
+    public void GetShape_TheRowsOfAQuery_AreBoundedOnlyForACountOnlySelection(string entryPointName,
+        string selectedField, bool loadsRows)
+    {
+        // The rows resolvers answer totalCount, pageInfo and __typename from a server-side count; every other
+        // selection runs the row query, which loads every row without 'first' (warn in Warn, ASSET1007 in Enforce).
+        var entryPoint = Enum.Parse<RuntimeQueryEntryPoint>(entryPointName);
+        var context = Context(entryPoint, first: null, selected: selectedField);
+
+        RuntimeQueryGuard.Classify(RuntimeQueryGuard.GetShape(context, entryPoint), Max).Should().Be(loadsRows
             ? RuntimeQueryBoundReason.NoFirst
             : RuntimeQueryBoundReason.NoItemsSelected);
     }

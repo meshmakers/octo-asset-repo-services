@@ -448,11 +448,16 @@ internal sealed class RuntimeQueryGuard
         // On an entity connection (not the rows of a stored or transient query) 'aggregation' and
         // 'fieldAggregations' are computed in the asset repository from the loaded entities, so they load every
         // matching entity without 'first' just as 'items' do.
-        var aggregationLoadsEntities = entryPoint is not (RuntimeQueryEntryPoint.PersistedQueryRows
-            or RuntimeQueryEntryPoint.TransientQueryRows);
-        var selectsItems = context.SubFields?.Values.Any(f =>
-            ItemFieldNames.Contains(f.Field.Name.StringValue) ||
-            (aggregationLoadsEntities && AggregationFieldNames.Contains(f.Field.Name.StringValue))) == true;
+        // The rows of a stored or transient query take the count path only for a selection of totalCount, pageInfo
+        // and __typename (RtQueryDtoType.TryCountRowsAsync); every other selection - also 'aggregation' or
+        // 'fieldAggregations' of a simple transient query - runs the row query, so it loads every row without 'first'.
+        var isRows = entryPoint is RuntimeQueryEntryPoint.PersistedQueryRows
+            or RuntimeQueryEntryPoint.TransientQueryRows;
+        var selectsItems = isRows
+            ? !context.IsCountOrPageInfoOnlySelected() && context.SubFields is { Count: > 0 }
+            : context.SubFields?.Values.Any(f =>
+                ItemFieldNames.Contains(f.Field.Name.StringValue) ||
+                AggregationFieldNames.Contains(f.Field.Name.StringValue)) == true;
         var first = EffectivePageSize(context.GetArgument<int?>("first"));
 
         int? keyCount = null;

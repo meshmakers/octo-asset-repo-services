@@ -121,28 +121,41 @@ Behaviour per form (selection without items and without `first`):
 | top-level `runtime.runtimeEntities` (also with `rtId` / `rtIds`) | server-side count, loads no document | not in the schema (generic connection) |
 | typed navigation field (`children(…)`, direct) | count-only | unbounded: warned in `Warn`, refused with `ASSET1007` in `Enforce` |
 
-`aggregation` and `fieldAggregations` exist only on the typed entity connections (the generic
-`RtEntityGenericDtoConnection` has neither). They are computed in the asset repository from the loaded entities (the
-engine's `CalculateAggregations`), so they cannot be answered without loading them: without `first` they are classified
-like `items` - a **caller-visible contract change once `Enforce` is on** (no behaviour change in `Warn`). The aggregation and grouping aggregation queries of persisted and transient queries are not
-affected (their rows are aggregates).
+`aggregation` and `fieldAggregations` exist on the typed entity connections and on the `rows` connection of a simple
+transient query (the generic `RtEntityGenericDtoConnection` has neither). On an entity connection they are computed in
+the asset repository from the loaded entities (the engine's `CalculateAggregations`), so they cannot be answered without
+loading them: without `first` they are classified like `items` - a **caller-visible contract change once `Enforce` is
+on** (no behaviour change in `Warn`). The `rows` of a simple query follow the rule of the next paragraph; the
+aggregation and grouping aggregation queries of persisted and transient queries are not affected (their rows are
+aggregates).
 
-**Known gap: the `rows` of a persisted or transient query.** Only `totalCount` alone is answered by the server-side
-count there (`CountRtEntitiesGraphByTypeAsync`). A `rows` selection of `pageInfo` (or `__typename`) alone without `first`
-still runs the row query and loads every row, and the guard classifies it as bounded, so it raises no warning and no
-metric. Select `totalCount` alone to count rows, or page them with `first`.
+**The `rows` of a persisted or transient simple query** answer a selection of `totalCount`, `pageInfo` and/or
+`__typename` without items from the server-side count (`CountRtEntitiesGraphByTypeAsync`), with and without `first`; no
+row is loaded and `pageInfo` equals the one of the item selection for the same paging arguments - except for an `after`
+cursor at or past the total, where the count-only path answers an empty page and the item path fails with an incomplete
+slice. Every other `rows` selection runs the row query, so the guard classifies it like `items`: also `aggregation` or
+`fieldAggregations` of a simple transient query alone without `first` is unbounded (`NoFirst`, warned in `Warn`,
+refused with `ASSET1007` in `Enforce`). The aggregation and grouping aggregation queries stay `Aggregation` (bounded).
+
+**`associations { definitions(…) }`** (association records of a generic entity) with `totalCount` and/or `pageInfo`
+(or `__typename`) alone asks the engine for its count-only form (take 0): the records of every parent of the batch are
+counted on the server, none is loaded. With items, the engine still loads every matching record of the batch's parents
+and pages them in memory (also with `first`).
 
 ## Classification
 
 A query is **bounded** when it selects no `items`, `edges` or `nodes` and - on an entity connection, top-level or
 nested - no `aggregation` or `fieldAggregations` (aliases and fragments included; for example `totalCount` and/or
-`pageInfo` only), when it is an aggregation or grouping aggregation query (persisted or transient), when `first` is at most
-`MaxPageSize`, or when it is a key lookup (`rtId` / `rtIds`) with at most `MaxPageSize` keys - a key lookup within the limit
-is bounded whatever `first` says, also with `first` above `MaxPageSize` (no `FirstAboveLimit`, no metric).
+`pageInfo` only; on the `rows` of a persisted or transient simple query only a selection of nothing but `totalCount`,
+`pageInfo` and/or `__typename` selects no items), when it is an aggregation or grouping aggregation query (persisted or
+transient), when `first` is at most `MaxPageSize`, or when it is a key lookup (`rtId` / `rtIds`) with at most
+`MaxPageSize` keys - a key lookup within the limit is bounded whatever `first` says, also with `first` above
+`MaxPageSize` (no `FirstAboveLimit`, no metric).
 
 Every other query is **unbounded** (`reason`):
 
-- `NoFirst`: items (or an aggregation of an entity connection) selected, no `first`, no key lookup;
+- `NoFirst`: items (or an aggregation of an entity connection, or any `rows` selection of a simple query other than
+  `totalCount`, `pageInfo` and `__typename`) selected, no `first`, no key lookup;
 - `FirstAboveLimit`: `first` above `MaxPageSize`, no key lookup;
 - `TooManyKeys`: a key lookup with more keys than `MaxPageSize` and no `first` within the limit.
 
@@ -216,8 +229,8 @@ the ASSET error family until a coded error contract exists; it moves there then.
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
 - Count: on an entity connection (top-level or nested) select only `totalCount` and/or `pageInfo` (no
-  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`). On the `rows` of a persisted or transient query
-  select `totalCount` alone.
+  `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`); the same on the `rows` of a persisted or transient
+  query and on `definitions`.
 - Aggregate: an `aggregation` or `fieldAggregations` of an entity connection covers the loaded page; page it with `first`
   like `items`.
 
