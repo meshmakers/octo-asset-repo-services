@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
@@ -179,8 +180,8 @@ internal sealed class UnboundedRuntimeQueryException : ExecutionError
 ///         lookups with at most <c>MaxPageSize</c> keys are bounded (<see cref="Classify" />).
 ///     </para>
 ///     <para>
-///         <c>Warn</c> logs one warning per unbounded query (tenant, CK type, requested size, client id, subject, operation
-///         name, entry point); the log carries ids only, never a token or a user name.
+///         <c>Warn</c> logs one warning per unbounded query (tenant, CK type, requested size, client id, operation
+///         name, entry point); the log carries ids only, never a token, a user name or the <c>sub</c> (AB#10636).
 ///     </para>
 /// </remarks>
 internal sealed class RuntimeQueryGuard
@@ -266,7 +267,8 @@ internal sealed class RuntimeQueryGuard
         var tenantId = userContext?.TenantId ?? string.Empty;
         var user = userContext?.User ?? context.User;
         var clientId = user?.FindFirst("client_id")?.Value;
-        var subject = user?.FindFirst("sub")?.Value ?? user?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        // AB#10636: the line names the client through the engine's shared rule, never the subject.
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
         var ckTypeId = GetCkTypeId(context, entryPoint);
         var mode = options.Mode == RuntimeQueryGuardMode.Enforce ? "enforce" : "warn";
         var errorId = Guid.NewGuid().ToString("N");
@@ -275,9 +277,9 @@ internal sealed class RuntimeQueryGuard
 
         // This line is the caller inventory the switch to Enforce is decided on (AB#8899).
         _logger.LogWarning(
-            "Unbounded runtime-entity query ({Reason}) on CK type {CkTypeId} in tenant {TenantId}: requested first {RequestedFirst}, keys {KeyCount}, limit {MaxPageSize}, entry point {EntryPoint}, operation {OperationName}, client {ClientId}, subject {Subject}, mode {Mode}, error id {ErrorId} (AB#8898)",
+            "Unbounded runtime-entity query ({Reason}) on CK type {CkTypeId} in tenant {TenantId}: requested first {RequestedFirst}, keys {KeyCount}, limit {MaxPageSize}, entry point {EntryPoint}, operation {OperationName}, client {ClientId}, mode {Mode}, error id {ErrorId} (AB#8898)",
             reason, ckTypeId, tenantId, shape.First, shape.KeyCount, maxPageSize, entryPoint,
-            context.Operation?.Name?.StringValue, clientId, subject, mode, errorId);
+            context.Operation?.Name?.StringValue, loggedClientId, mode, errorId);
 
         if (options.Mode == RuntimeQueryGuardMode.Enforce)
         {
@@ -335,7 +337,7 @@ internal sealed class RuntimeQueryGuard
         {
             var user = userContext?.User ?? context.User;
             var clientId = user?.FindFirst("client_id")?.Value;
-            var subject = user?.FindFirst("sub")?.Value ?? user?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
             var modeLabel = decision.Enforce ? "enforce" : "warn";
 
             _metrics.RecordUnbounded(tenantId, GetMetricCkTypeId(context, entryPoint, tenantId, decision.CkTypeId),
@@ -343,10 +345,10 @@ internal sealed class RuntimeQueryGuard
 
             // The caller inventory of nested navigations.
             _logger.LogWarning(
-                "Unbounded nested navigation ({Reason}) at {FieldPath} on CK type {CkTypeId} in tenant {TenantId}: requested first {RequestedFirst}, keys {KeyCount}, limit {MaxPageSize}, entry point {EntryPoint}, operation {OperationName}, client {ClientId}, subject {Subject}, mode {Mode}, error id {ErrorId}",
+                "Unbounded nested navigation ({Reason}) at {FieldPath} on CK type {CkTypeId} in tenant {TenantId}: requested first {RequestedFirst}, keys {KeyCount}, limit {MaxPageSize}, entry point {EntryPoint}, operation {OperationName}, client {ClientId}, mode {Mode}, error id {ErrorId}",
                 decision.Reason, decision.FieldPath, decision.CkTypeId, tenantId, decision.RequestedFirst,
-                decision.KeyCount, decision.MaxPageSize, entryPoint, context.Operation?.Name?.StringValue, clientId,
-                subject, modeLabel, decision.ErrorId);
+                decision.KeyCount, decision.MaxPageSize, entryPoint, context.Operation?.Name?.StringValue,
+                loggedClientId, modeLabel, decision.ErrorId);
         }
 
         if (enforce)

@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using GraphQL;
 using GraphQL.Execution;
 using GraphQL.Validation;
@@ -59,7 +60,8 @@ internal class MutationScopeListener(
             return Task.CompletedTask;
         }
 
-        var subject = user?.FindFirst("sub")?.Value ?? user?.FindFirst("client_id")?.Value ?? "<unknown>";
+        // AB#10636: the line names the client through the engine's shared rule, never the subject.
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
         if (options.Value.EnforceMutationScope)
         {
             throw new ExecutionError(
@@ -70,9 +72,9 @@ internal class MutationScopeListener(
         }
 
         logger.LogWarning(
-            "GraphQL mutation by subject '{Subject}' without the '{Scope}' scope — would be rejected once " +
+            "GraphQL mutation by client '{ClientId}' without the '{Scope}' scope — would be rejected once " +
             "GraphQl:EnforceMutationScope is enabled (AB#4973 log-first)",
-            subject, CommonConstants.OctoApiFullAccess);
+            loggedClientId, CommonConstants.OctoApiFullAccess);
         return Task.CompletedTask;
     }
 

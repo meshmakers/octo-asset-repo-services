@@ -106,7 +106,36 @@ public class StreamDataReadRoleGateTests
         entry.Level.Should().Be(LogLevel.Warning);
         entry.Message.Should().Contain("query downsampling").And.Contain($"tenant {TenantId}")
             .And.Contain("client pipeline-sa").And.Contain("StreamDataReadRoleEnforcement=Enforce (AB#8559)")
+            .And.NotContain("subject")
             .And.NotContain("MeterReporter", "the log names ids and the required roles, not the token's content");
+    }
+
+    [Theory]
+    [InlineData(StreamDataReadRoleEnforcementMode.Warn)]
+    [InlineData(StreamDataReadRoleEnforcementMode.Enforce)]
+    public void NoRole_UserToken_LogsTheClient_NeverTheSubject(StreamDataReadRoleEnforcementMode mode)
+    {
+        // AB#10636: a user token's line names its client, never its sub.
+        _options.RoleEnforcement = mode;
+        var user = Principal("MeterReporter", clientId: "octo-studio", subject: "6600000000000000000000ff");
+
+        _gate.Check(user, Ctx(user), TenantId, "simple");
+
+        var entry = _logger.Entries.Should().ContainSingle().Subject;
+        entry.Message.Should().Contain("by client octo-studio").And.NotContain("6600000000000000000000ff")
+            .And.NotContain("subject");
+    }
+
+    [Fact]
+    public void NoRole_UserTokenWithoutClientId_IsNamedNone()
+    {
+        _options.RoleEnforcement = StreamDataReadRoleEnforcementMode.Warn;
+        var user = Principal("MeterReporter", subject: "6600000000000000000000ff");
+
+        _gate.Check(user, Ctx(user), TenantId, "simple");
+
+        _logger.Entries.Should().ContainSingle().Which.Message.Should().Contain("by client none")
+            .And.NotContain("6600000000000000000000ff");
     }
 
     [Fact]

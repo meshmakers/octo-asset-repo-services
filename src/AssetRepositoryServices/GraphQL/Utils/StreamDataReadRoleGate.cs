@@ -115,9 +115,11 @@ internal sealed class StreamDataReadRoleGate
             return StreamDataReadRoleDecision.Allowed;
         }
 
-        // Ids only: never a token, a name or an e-mail address.
+        // The subject only keys the warn interval; the lines name the client through the engine's shared rule,
+        // never the subject, a token, a name or an e-mail address (AB#10636).
         var subject = user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         var clientId = user.FindFirst("client_id")?.Value;
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
 
         if (options.RoleEnforcement == StreamDataReadRoleEnforcementMode.Warn)
         {
@@ -125,17 +127,17 @@ internal sealed class StreamDataReadRoleGate
             {
                 // This line is the inventory the switch to Enforce is decided on.
                 _logger.LogWarning(
-                    "Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query {QueryKind} in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                    "Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query {QueryKind} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]. " +
                     "This would be denied with StreamDataReadRoleEnforcement=Enforce (AB#8559)",
-                    queryKind, tenantId, subject, clientId, string.Join(",", StreamDataRoles));
+                    queryKind, tenantId, loggedClientId, string.Join(",", StreamDataRoles));
             }
 
             return StreamDataReadRoleDecision.AllowedByWarn;
         }
 
         _logger.LogWarning(
-            "Stream-data read denied, stream-data role missing: query {QueryKind} in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}] (AB#8559)",
-            queryKind, tenantId, subject, clientId, string.Join(",", StreamDataRoles));
+            "Stream-data read denied, stream-data role missing: query {QueryKind} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}] (AB#8559)",
+            queryKind, tenantId, loggedClientId, string.Join(",", StreamDataRoles));
         return StreamDataReadRoleDecision.Denied;
     }
 

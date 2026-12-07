@@ -16,6 +16,14 @@
   `ListedAdapters` grant that matches no adapter of the tenant is a warning of the install and update result
   (`UnmatchedAdapterReference`, engine message 58; new `Services/BlueprintGrantAdapterLookup`).
 
+- AB#10636 Fix (security): no asset repository log line names the caller's subject (`sub`) or user name any more. The
+  forced-breaking-update and service-managed-import lines (`CallerDescription`, the private duplicate in
+  `ModelsController` removed) say `user|service token of client '<id>'`; the unbounded-query and nested-navigation
+  inventory lines, the stream-data role gate lines, the mutation-scope line and the parent-tenant operations-read line
+  name the client id through the engine's `RtLoggableCaller` (sanitized, `none` when missing). The Dash0 queries of
+  `docs/stream-data-read-enforce-plan.md` and `docs/mutation-scope-enforce-plan.md` group by client now. Tests:
+  `MutationScopeListenerNoSubjectLogTests`, `StreamDataReadRoleGateTests`, `RuntimeQueryGuardTests`,
+  `RuntimeQueryNestedNavigationGuardTests`, the upgrade-guard controller tests.
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
   client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine

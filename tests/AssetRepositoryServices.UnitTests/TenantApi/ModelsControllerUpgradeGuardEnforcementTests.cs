@@ -95,7 +95,8 @@ public class ModelsControllerUpgradeGuardEnforcementTests
         var httpContext = new DefaultHttpContext();
         httpContext.Request.RouteValues["tenantId"] = "sbeg";
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("sub", "user-4711"), new Claim("name", "Ada Admin")], "Bearer"));
+            [new Claim("sub", "user-4711"), new Claim("name", "Ada Admin"), new Claim("client_id", "octo-studio")],
+            "Bearer"));
         _controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
     }
 
@@ -197,8 +198,10 @@ public class ModelsControllerUpgradeGuardEnforcementTests
             .MustHaveHappenedOnceExactly();
         var warn = _logger.Entries.Should().ContainSingle().Subject;
         warn.Level.Should().Be(LogLevel.Warning);
-        warn.Message.Should().Contain("sbeg").And.Contain("sub=user-4711").And.Contain("name=Ada Admin")
+        warn.Message.Should().Contain("sbeg").And.Contain("user token of client 'octo-studio'")
             .And.Contain("Basic-2.5.0").And.Contain("EnergyCommunity.Registration-2.8.0").And.Contain("ExactPin");
+        // AB#10636: the line names the client, never the sub or the user's name.
+        warn.Message.Should().NotContain("user-4711").And.NotContain("Ada Admin");
     }
 
     [Fact]
@@ -289,8 +292,8 @@ public class ModelsControllerUpgradeGuardEnforcementTests
             .MustHaveHappenedOnceExactly();
         var warn = _logger.Entries.Should().ContainSingle().Subject;
         warn.Level.Should().Be(LogLevel.Warning);
-        warn.Message.Should().Contain("sub=user-4711").And.Contain("Basic-2.5.0, Basic.Energy-1.10.0")
-            .And.Contain("breaks 2 installed model(s)");
+        warn.Message.Should().Contain("user token of client 'octo-studio'").And.Contain("Basic-2.5.0, Basic.Energy-1.10.0")
+            .And.Contain("breaks 2 installed model(s)").And.NotContain("user-4711");
     }
 
     [Fact]
@@ -376,7 +379,8 @@ public class ModelsControllerUpgradeGuardEnforcementTests
             .Which.JobId.Should().Be("job-1");
         var warn = _logger.Entries.Should().ContainSingle().Subject;
         warn.Level.Should().Be(LogLevel.Warning);
-        warn.Message.Should().Contain("sbeg").And.Contain("sub=user-4711").And.Contain("name=Ada Admin")
+        warn.Message.Should().Contain("sbeg").And.Contain("user token of client 'octo-studio'").And.NotContain("user-4711")
+            .And.NotContain("Ada Admin")
             .And.Contain("ck-basic-2.yaml").And.Contain("Basic-2.8.0")
             .And.Contain("System.Identity-2.26.0").And.Contain("ElementRemoved");
     }

@@ -43,7 +43,8 @@ public class BlueprintsControllerUpgradeGuardTests
         var httpContext = new DefaultHttpContext();
         httpContext.Request.RouteValues["tenantId"] = TenantId;
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("sub", "user-4711"), new Claim("name", "Ada Admin")], "Bearer"));
+            [new Claim("sub", "user-4711"), new Claim("name", "Ada Admin"), new Claim("client_id", "octo-studio")],
+            "Bearer"));
         _controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
 
         MayManageDataModel(true);
@@ -153,8 +154,10 @@ public class BlueprintsControllerUpgradeGuardTests
                 A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
         var warning = _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
-        warning.Should().Contain("sbeg").And.Contain("sub=user-4711").And.Contain("name=Ada Admin")
+        warning.Should().Contain("sbeg").And.Contain("user token of client 'octo-studio'")
             .And.Contain("EnergyCommunity.Registration-2.8.0").And.Contain("Basic-2.4.0").And.Contain(Target);
+        // AB#10636: the line names the client, never the sub or the user's name.
+        warning.Should().NotContain("user-4711").And.NotContain("Ada Admin");
     }
 
     [Fact]
@@ -259,7 +262,9 @@ public class BlueprintsControllerUpgradeGuardTests
                     o.CkUpgradeGuard == BlueprintCkUpgradeGuardMode.ForceBreakingUpdate && o.Force),
                 A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
-        _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("sub=user-4711"));
+        _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning &&
+                                                    e.Message.Contains("user token of client 'octo-studio'") &&
+                                                    !e.Message.Contains("user-4711"));
     }
 
     [Fact]

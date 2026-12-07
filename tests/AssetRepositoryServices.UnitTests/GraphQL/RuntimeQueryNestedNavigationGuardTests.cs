@@ -102,7 +102,7 @@ public sealed class RuntimeQueryNestedNavigationGuardTests : IDisposable
         act.Should().NotThrow();
         var message = _logger.Entries.Should().ContainSingle().Which.Message;
         message.Should().Contain("runtime.basicEnergyCommunity.items.children").And.Contain(TargetCkTypeId)
-            .And.Contain(TenantId).And.Contain("studio").And.Contain("subject-1").And.Contain("ListCommunities")
+            .And.Contain(TenantId).And.Contain("client studio").And.NotContain("subject-1").And.Contain("ListCommunities")
             .And.Contain("NoFirst").And.Contain(nameof(RuntimeQueryEntryPoint.NestedTypedNavigation));
         _measurements.Should().ContainSingle().Which.Should()
             .Contain(RuntimeQueryGuardMetrics.CkTypeLabel, TargetCkTypeId)

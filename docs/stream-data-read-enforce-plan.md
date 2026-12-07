@@ -84,7 +84,7 @@ of every gate check, on every cluster:
   `OctoMeshStreamDataReadWouldRefuse` must count it. Without that line the result is "not checked", not clean.
 
 Then, over the **last 7 days** before the gate check, the `Warn` lines of the gate (apart from the positive control) show no
-legitimate caller that would be refused. Every caller found (tenant, subject, client) is, before the switch, either
+legitimate caller that would be refused. Every caller found (tenant, client) is, before the switch, either
 
 1. **granted** a stream-data role (normally `StreamDataReader`, through a group where the tenant has one), written down
    with the octo-cli command that was run:
@@ -111,8 +111,8 @@ Both are `Warning` and name the query kind, tenant, subject and client id; never
 
 | Mode | Fixed part to search for |
 |---|---|
-| `Warn` | `Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query … in tenant … by subject … / client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]. This would be denied with StreamDataReadRoleEnforcement=Enforce` |
-| `Enforce` | `Stream-data read denied, stream-data role missing: query … in tenant … by subject … / client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]` |
+| `Warn` | `Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query … in tenant … by client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]. This would be denied with StreamDataReadRoleEnforcement=Enforce` |
+| `Enforce` | `Stream-data read denied, stream-data role missing: query … in tenant … by client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]` |
 
 A user token carries a subject and the client it signed in with (for example Refinery Studio); a client-credentials token
 carries the client id and no user subject. `Warn` lines are rate-limited per caller, tenant and query kind (default one
@@ -127,13 +127,13 @@ logger is the attribute `logger`; the whole line is the body and the log attribu
 
 ```sql
 -- Gate check: callers the switch would refuse, per tenant, caller and query kind
-SELECT log_attributes['TenantId'] AS tenant, log_attributes['Subject'] AS subject,
+SELECT log_attributes['TenantId'] AS tenant,
        log_attributes['ClientId'] AS client, log_attributes['QueryKind'] AS kind,
        count() AS lines, min(timestamp) AS first_seen, max(timestamp) AS last_seen
 FROM logs
 WHERE log_attributes['logger'] = 'Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils.StreamDataReadRoleGate'
   AND body LIKE '%This would be denied with StreamDataReadRoleEnforcement=Enforce%'
-GROUP BY tenant, subject, client, kind ORDER BY first_seen LIMIT 200
+GROUP BY tenant, client, kind ORDER BY first_seen LIMIT 200
 ```
 
 Cross-check with the body alone (`body LIKE '%StreamDataReadRoleEnforcement%'` must return the same lines) and open single

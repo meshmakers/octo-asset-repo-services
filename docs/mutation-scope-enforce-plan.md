@@ -88,7 +88,7 @@ every gate check, on every cluster:
 - **Positive control**: right before the gate check, run one harmless GraphQL mutation on the cluster with a test token
   that carries `octo_api.read_only` but not `octo_api` (a client of an internal tenant, created for the test and named in
   the pre-write list; for example an update of an entity the test owns). Log-first lets it run; the gate query must
-  return its line (subject = the test client id) and the rule of P3 must count it. Without that line the result is "not
+  return its line (client = the test client id) and the rule of P3 must count it. Without that line the result is "not
   checked", not clean.
 
 Then, over the **last 7 days** before the gate check, the warnings of the gate (apart from the positive control) show no
@@ -114,7 +114,7 @@ A subject that shows new lines after its scope grant is reopened and must be res
 `Warning`, logger `Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling.MutationScopeListener`:
 
 ```
-GraphQL mutation by subject '<subject>' without the 'octo_api' scope — would be rejected once GraphQl:EnforceMutationScope is enabled (… log-first)
+GraphQL mutation by client '<client_id>' without the 'octo_api' scope — would be rejected once GraphQl:EnforceMutationScope is enabled (… log-first)
 ```
 
 The text in brackets at the end names the change that introduced the gate; search for the fixed part before it.
@@ -133,13 +133,13 @@ attribute `logger`; the whole line is the body and the log attribute `dash0.log.
 range = the last 7 days:
 
 ```sql
--- Gate check: subjects the switch would refuse
-SELECT log_attributes['Subject'] AS subject, count() AS mutations,
+-- Gate check: clients the switch would refuse (AB#10636: the line names the client, never the subject)
+SELECT log_attributes['ClientId'] AS client, count() AS mutations,
        min(timestamp) AS first_seen, max(timestamp) AS last_seen
 FROM logs
 WHERE log_attributes['logger'] = 'Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling.MutationScopeListener'
   AND body LIKE '%would be rejected once GraphQl:EnforceMutationScope is enabled%'
-GROUP BY subject ORDER BY first_seen
+GROUP BY client ORDER BY first_seen
 
 -- Completeness: the number of rows the gate check reviewed must equal this count
 SELECT count(DISTINCT log_attributes['Subject']) AS subjects
