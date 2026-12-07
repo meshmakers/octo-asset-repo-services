@@ -120,7 +120,7 @@ public class RowsCountOnlyPageInfoTests
                 continue;
             }
 
-            var withItems = await ExecuteAsync(Query(selection + " items { associationRoleId }"));
+            var withItems = await ExecuteAsync(Query(selection + " items { ckAssociationRoleId }"));
             withItems.Calls.Should().NotContain("GetRtAssociationsAsync(take: 0)");
             var countOnlyPages = countOnly.Answer.SelectTokens("$..definitions").ToList();
             var itemPages = withItems.Answer.SelectTokens("$..definitions").Select(p => ((JObject)p).Except("items"))
