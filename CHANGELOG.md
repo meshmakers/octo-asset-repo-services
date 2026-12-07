@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **AB#10592** (security) — REST ImportRt passes the token's client id with the job
+  (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
+  client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine
+  (`RtLoggableCaller.ClientIdFrom`, shared by every service); `GraphQL.Helpers.GetTokenClientId` is gone, behaviour
+  unchanged. The export routes pass the same sanitized value instead of the raw claim. Needs the engine and
+  `Meshmakers.Octo.Services.Contracts` of AB#10592 (merge order: engine, common-services, then this).
+
 - **The rows of a persisted or transient query and the `definitions` navigation load nothing for a count or pageInfo
   selection.** A `rows` selection of `totalCount`, `pageInfo` and/or `__typename` without items - persisted
   (`runtime.runtimeQuery(…).items.rows`) and transient (`transientQuery.simple(…).items.rows`) - is answered from the

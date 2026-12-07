@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FluentAssertions;
+using Meshmakers.Octo.Runtime.Contracts;
 using Xunit;
 using Helpers = Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Helpers;
 
@@ -134,7 +135,7 @@ public class SecurityContextClientIdTests
         "probe\uD83D\uDE00emoji",
         "caf\u00E9",
         "svc;drop",
-        new string('a', Helpers.MaxLoggableClientIdLength + 1)
+        new string('a', RtLoggableCaller.MaxLength + 1)
     };
 
     [Theory]
@@ -156,7 +157,7 @@ public class SecurityContextClientIdTests
     [Fact]
     public void ClientIdOfTheMaximumLength_IsCarried()
     {
-        var clientId = new string('a', Helpers.MaxLoggableClientIdLength);
+        var clientId = new string('a', RtLoggableCaller.MaxLength);
 
         Helpers.GetSecurityContext(Authenticated(("client_id", clientId))).ClientId.Should().Be(clientId);
     }

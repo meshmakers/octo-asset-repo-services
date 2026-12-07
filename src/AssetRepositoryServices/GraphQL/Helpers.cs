@@ -73,51 +73,14 @@ internal static class Helpers
             .ToArray();
 
         // AB#8705: person or client, from the token (types with a writeAccess block, AB#8574, check it).
-        // The client id names the caller in the engine's default writer rule log lines; it grants nothing.
+        // The client id names the caller in the engine's default writer rule log lines; it grants nothing. AB#10592: the
+        // rule (only the claim named exactly client_id, of authenticated identities, one value, the allow-list of
+        // characters, at most 128) is the engine's RtLoggableCaller, shared by every service.
         return Runtime.Contracts.RtSecurityContext.ForUser(subjectId, roles,
-            Security.CallerPrincipalKind.Resolve(user)) with { ClientId = GetTokenClientId(user) };
+                Security.CallerPrincipalKind.Resolve(user))
+            .WithClientId(Runtime.Contracts.RtLoggableCaller.ClientIdFrom(user));
     }
 
-    /// <summary>
-    ///     The OAuth client the caller's validated token was issued to: the value of its <c>client_id</c> claim, for
-    ///     client-credentials, delegated (the acting service account) and user tokens (the application the user signed
-    ///     in with) alike. Only the claim named exactly <c>client_id</c> counts — never <c>sub</c>, <c>azp</c> or another
-    ///     claim — and only from authenticated identities of the principal. A token without one, with only blank values,
-    ///     with several different values, or with a value longer than <see cref="MaxLoggableClientIdLength" /> or
-    ///     with a character outside <see cref="IsLoggable" /> (ASCII letters, digits and <c>. _ - : @ /</c>) yields
-    ///     <c>null</c> (the engine logs <c>none</c>), so a client name can never break, reorder, quote out of or otherwise
-    ///     forge or flood a log line. Feeds only <see cref="Runtime.Contracts.RtSecurityContext.ClientId" />, which the
-    ///     engine uses to name the caller in service log lines.
-    /// </summary>
-    internal static string? GetTokenClientId(System.Security.Claims.ClaimsPrincipal user)
-    {
-        // Ordinal on purpose: ClaimsPrincipal.FindAll(string) ignores case and would take "Client_Id" as well.
-        var values = user.Identities
-            .Where(i => i.IsAuthenticated)
-            .SelectMany(i => i.Claims)
-            .Where(c => string.Equals(c.Type, "client_id", StringComparison.Ordinal))
-            .Select(c => c.Value)
-            .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        if (values.Count != 1)
-        {
-            return null;
-        }
-
-        var value = values[0];
-        return value.Length > MaxLoggableClientIdLength || !value.All(IsLoggable) ? null : value;
-    }
-
-    /// <summary>
-    ///     The characters a client id may consist of to be named in a log line: an allow-list, so no quote, parenthesis,
-    ///     blank, control, format, separator or surrogate character can forge a field of the engine's line.
-    /// </summary>
-    private static bool IsLoggable(char c) =>
-        c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '_' or '-' or ':' or '@' or '/';
-
-    /// <summary>The longest client id the session carries for log lines (the engine cuts at the same length).</summary>
-    internal const int MaxLoggableClientIdLength = 128;
 
 
     internal static FieldType Field<TSourceType>(this ComplexGraphType<TSourceType> complexGraphType,
