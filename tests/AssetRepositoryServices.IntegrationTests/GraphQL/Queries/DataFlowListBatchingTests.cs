@@ -84,7 +84,7 @@ public class DataFlowListBatchingTests
     }
 
     [Fact]
-    public async Task TheStudioListQuery_OverADataFlowOf1000Pipelines_CostsTheSameCommandsAsOverOneOf3()
+    public async Task TheStudioListQuery_OverADataFlowOf1000Pipelines_CostsNoCommandPerPipeline()
     {
         var large = await ExecuteAsync(StudioListQuery(DataFlowListFixture.LargeFlowRtId));
         var small = await ExecuteAsync(StudioListQuery(DataFlowListFixture.SmallFlowRtId));
@@ -93,7 +93,12 @@ public class DataFlowListBatchingTests
         Pipelines(small.Answer).Should().HaveCount(DataFlowListFixture.SmallFlowPipelineCount);
         _fixture.OutputHelper?.WriteLine(
             $"commands: 1000 pipelines {large.Commands}, {DataFlowListFixture.SmallFlowPipelineCount} pipelines {small.Commands}");
-        large.Commands.Should().Be(small.Commands,
+        // One batch per read for 1000 pipelines as for 3. A read whose result exceeds the driver's first cursor batch
+        // (101 documents) continues with getMore, which the scope counts as well: at most a few per read (the
+        // children page and the three nested connections), never one per pipeline (that would be thousands).
+        const int reads = 4;
+        const int getMoresPerRead = 2;
+        large.Commands.Should().BeLessThanOrEqualTo(small.Commands + reads * getMoresPerRead,
             "every nested connection of the list is one batch for all pipelines of the page");
     }
 
