@@ -200,4 +200,55 @@ public class BlueprintPipelineRoleGrantSeedGuardTests
 
         refusals.Should().BeEmpty();
     }
+
+    // ------------------------------------------------------------ duplicate attributes (fail closed)
+
+    private static RtEntityTcDto WithAttribute(RtEntityTcDto entity, string attributeId, object value)
+    {
+        entity.Attributes.Add(new RtAttributeTcDto { Id = new RtCkId<CkAttributeId>(attributeId), Value = value });
+        return entity;
+    }
+
+    [Fact]
+    public async Task DuplicateAllAdaptersGrant_WithoutUserManagement_IsRefused()
+    {
+        // The first GrantScope says ListedAdapters, a second id of the same attribute (another version) says
+        // AllAdapters. Reading only the first would let a caller without UserManagement install an all-adapters grant.
+        GivenHttpCaller(Caller(TenantId, "DataModelManagement"));
+        var grant = WithAttribute(Grant("ListedAdapters"), "System.Communication-4.27.0/GrantScope", "AllAdapters");
+
+        var refusals = await CreateGuard().EvaluateAsync(Seed(BlueprintSeedGuardOperation.Install, grant), Ct);
+
+        var refusal = refusals.Should().ContainSingle().Subject;
+        refusal.Reason.Should().Be(BlueprintPipelineRoleGrantSeedGuard.DuplicateAttributeReason);
+        refusal.Message.Should().Contain("GrantScope");
+    }
+
+    [Fact]
+    public async Task DuplicateGrantAttribute_IsRefusedEvenForAUserManagementCaller()
+    {
+        // Which value the import keeps is not defined, so nobody can install such a grant.
+        GivenHttpCaller(Caller(TenantId, "DataModelManagement", "UserManagement"));
+        var grant = WithAttribute(WithAttribute(Grant("ListedAdapters"), "System.Communication/GrantedRoleNames",
+            new List<object> { "ShopReader" }), "System.Communication-4.27.0/GrantedRoleNames",
+            new List<object> { "ShopWriter" });
+
+        var refusals = await CreateGuard().EvaluateAsync(Seed(BlueprintSeedGuardOperation.Install, grant), Ct);
+
+        refusals.Should().ContainSingle().Which.Reason.Should()
+            .Be(BlueprintPipelineRoleGrantSeedGuard.DuplicateAttributeReason);
+    }
+
+    [Fact]
+    public async Task AllAdaptersScopeUnderAVersionedAttributeId_IsRecognised()
+    {
+        // The guard reads the same ids as the controller's seed comparison (BlueprintSeedElementIds).
+        GivenHttpCaller(Caller(TenantId, "DataModelManagement"));
+        var grant = WithAttribute(Grant(null), "System.Communication-4.27.0/GrantScope", "AllAdapters");
+
+        var refusals = await CreateGuard().EvaluateAsync(Seed(BlueprintSeedGuardOperation.Install, grant), Ct);
+
+        refusals.Should().ContainSingle().Which.Reason.Should()
+            .Be(BlueprintPipelineRoleGrantSeedGuard.UserManagementRequiredReason);
+    }
 }
