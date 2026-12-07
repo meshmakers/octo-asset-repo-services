@@ -98,7 +98,7 @@ public class TenantRegistryReconcileEndpointTests(AssetRepoFixture fixture)
 
             var controller = CreateController(SystemAdmin());
 
-            // A parent-local row is only a claim (AB#10583): the lost row comes back under the system tenant and the
+            // A parent-local row is only a claim: the lost row comes back under the system tenant and the
             // parent's claim is reported for an operator to confirm.
             var dryRun = Report(await controller.ReconcileRegistry());
             dryRun.Applied.Should().BeFalse();

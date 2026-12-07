@@ -18,7 +18,10 @@
   name a database the caller does not own. `POST tenants/rerunSetup` and `PUT tenants/clearCache` act only on the
   caller's own tenant or a confirmed child (the system tenant: any tenant), `404` otherwise; before, any tenant
   administrator re-opened the provisioning of, or sent update events for, any tenant by its id. The registry reconcile
-  report (`POST system/v1/tenants/reconcile-registry`) lists `parentBackfilled`.
+  report (`POST system/v1/tenants/reconcile-registry`) lists `parentBackfilled`. **Operators:** the reconcile now
+  restores a lost tenant under the system tenant, never under the parent whose registry claims it, and reports that
+  parent as an `unproven parent claim`; after `apply=true` the parent reaches the tenant only once an operator has
+  confirmed the parent and re-parented the platform row by hand.
 
 - **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
   `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
