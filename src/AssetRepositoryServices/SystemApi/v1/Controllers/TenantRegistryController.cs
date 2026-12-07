@@ -226,6 +226,12 @@ public class TenantRegistryReconcileReportDto
     /// <summary>Rows inserted (apply) or that would be inserted (dry run).</summary>
     public required IReadOnlyList<TenantRegistryReconcileInsertDto> Inserted { get; init; }
 
+    /// <summary>
+    ///     Platform rows without a parent id whose parent id was set (apply) or would be set (dry run): a child
+    ///     tenant resolves from its parent only when its platform row names that parent.
+    /// </summary>
+    public IReadOnlyList<TenantRegistryReconcileInsertDto> ParentBackfilled { get; init; } = [];
+
     /// <summary>Tenants whose system registry row already matches.</summary>
     public int AlreadyPresent { get; init; }
 
@@ -240,6 +246,10 @@ public class TenantRegistryReconcileReportDto
         Applied = result.Applied,
         Walked = result.Visited,
         Inserted = result.Inserted.Select(e => new TenantRegistryReconcileInsertDto
+        {
+            TenantId = e.TenantId, DatabaseName = e.DatabaseName, ParentTenantId = e.ParentTenantId
+        }).ToList(),
+        ParentBackfilled = result.ParentBackfilled.Select(e => new TenantRegistryReconcileInsertDto
         {
             TenantId = e.TenantId, DatabaseName = e.DatabaseName, ParentTenantId = e.ParentTenantId
         }).ToList(),
@@ -261,7 +271,10 @@ public class TenantRegistryReconcileInsertDto
     /// <summary>Database name.</summary>
     public required string DatabaseName { get; init; }
 
-    /// <summary>The tenant whose registry lists this tenant.</summary>
+    /// <summary>
+    ///     The parent id written into the platform row: always the system tenant; a claiming non-system
+    ///     parent is reported as an "unproven parent claim" conflict.
+    /// </summary>
     public required string ParentTenantId { get; init; }
 }
 

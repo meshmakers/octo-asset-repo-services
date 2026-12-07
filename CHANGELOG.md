@@ -8,6 +8,21 @@
   authenticated identities; none when the token has no single value, or the value is longer than 128 characters or
   has a character other than ASCII letters, digits and `. _ - : @ /`). Before, every AuditOnly and Enforce line of
   the asset repository read `client 'none'`. The client id grants nothing: only the log lines read it.
+
+- **Security: child-tenant endpoints act only on children the platform registry confirms (AB#10583).** The engine
+  (engine-mongodb) now checks every child resolve, listing and probe against the platform registry, so no endpoint
+  follows a row of the caller's own registry that names another tenant's database or a database registered to
+  nobody: `GET tenants` and `GET tenants/descendants` leave it out, `GET tenants/{id}`, `PUT recomputeDisplayNames`,
+  detach and delete answer `404`, clear answers `400`. `DELETE` removes a stale row first (it touches only the caller's
+  own registry) and runs the strict ownership probe before the lifecycle store and the tombstone, so no tombstone can
+  name a database the caller does not own. `POST tenants/rerunSetup` and `PUT tenants/clearCache` act only on the
+  caller's own tenant or a confirmed child (the system tenant: any tenant), `404` otherwise; before, any tenant
+  administrator re-opened the provisioning of, or sent update events for, any tenant by its id. The registry reconcile
+  report (`POST system/v1/tenants/reconcile-registry`) lists `parentBackfilled`. **Operators:** the reconcile now
+  restores a lost tenant under the system tenant, never under the parent whose registry claims it, and reports that
+  parent as an `unproven parent claim`; after `apply=true` the parent reaches the tenant only once an operator has
+  confirmed the parent and re-parented the platform row by hand.
+
 - **Security: the engine's per-type writer sets replace the communication write guard.** The GraphQL-only
   `CommunicationWriteRoleGuard` is removed. The engine's default writer rule can require `CommunicationManagement` or
   `TenantManagement` for DeployableWorkload (and derived types), DeploymentSite, HelmRepositoryConfiguration and

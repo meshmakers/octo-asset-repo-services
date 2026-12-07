@@ -12,7 +12,7 @@ Located in versioned API folders:
 - `DiagnosticsController.cs` - Health and diagnostics
 - `BlueprintsController.cs` - Blueprint management
 - `CkModelCatalogController.cs` - CK model catalog browsing, search, and cache refresh
-- `TenantRegistryController.cs` - `POST system/v1/tenants/reconcile-registry?apply=false`: repairs the system tenant registry. Tenants that a parent lists in its own registry (visible in `GetTenants -r`) but that lack their system registry row (missing in `GetTenants -a`, so client mirror provisioning, token cleanup, CORS and health checks skip them) get the row inserted through the engine's `ISystemContext.ReconcileTenantRegistryAsync`. **Dry run is the default**; rows are only inserted, never changed or deleted; disagreeing rows and unreadable parent registries are returned as `conflicts`; idempotent. Runs in one admin transaction. Caller check `SystemAdministratorGuard` (`Security/`, shared with the orphan sweep and the `methodHandlers` query: system-tenant token, user tokens need `AdminPanelManagement`, else 403) plus `SystemAssetApiReadWritePolicy`. Report: `applied`, `walked`, `inserted[]`, `alreadyPresent`, `conflicts[]` (with reason), `summary`. Needs an engine release that contains `ReconcileTenantRegistryAsync` (octo-construction-kit-engine-mongodb PR 172). Runbook: dry run, review inserts and conflicts, then `apply=true`, then re-run the client mirror backfill.
+- `TenantRegistryController.cs` - `POST system/v1/tenants/reconcile-registry?apply=false`: repairs the system tenant registry. Tenants that a parent lists in its own registry (visible in `GetTenants -r`) but that lack their system registry row (missing in `GetTenants -a`, so client mirror provisioning, token cleanup, CORS and health checks skip them) get the row inserted through the engine's `ISystemContext.ReconcileTenantRegistryAsync`, always with the system tenant as parent (a parent-local row is only a claim). **Dry run is the default**; rows are inserted, never deleted, and changed only to backfill the parent id of legacy rows; disagreeing rows and unreadable parent registries are returned as `conflicts`; idempotent. Runs in one admin transaction. Caller check `SystemAdministratorGuard` (`Security/`, shared with the orphan sweep and the `methodHandlers` query: system-tenant token, user tokens need `AdminPanelManagement`, else 403) plus `SystemAssetApiReadWritePolicy`. Report: `applied`, `walked`, `inserted[]`, `parentBackfilled[]` (platform rows without a parent id that no tenant's registry names, set to the system tenant), `alreadyPresent`, `conflicts[]` (with reason; also `unverified entry` for a database whose ownership marker does not name the tenant, `unconfirmed parent` for a legacy row another tenant's registry claims, `unproven parent claim` for a restored tenant that a non-system parent's registry claims (an operator re-parents it by hand after confirming the parent, see the engine's `docs/tenant-registry-and-clients.md`), `ambiguous claim` when two parent registries name the same missing tenant or two missing ids the same database (nothing is inserted for it), `unregistered parent` for a missing tenant whose only claiming parent stayed unregistered, `duplicate platform row` for an id the platform registry holds several rows for, and `incomplete walk` for every missing tenant of a run in which a registry could not be read: nothing is inserted and no parent id backfilled then), `summary`. Needs an engine release that contains `ReconcileTenantRegistryAsync` (octo-construction-kit-engine-mongodb PR 172). Runbook: dry run, review inserts and conflicts, then `apply=true`, then re-run the client mirror backfill; for every `unproven parent claim` an operator confirms the real parent and re-parents the platform row by hand (until then the tenant is reachable from the system tenant only; steps in the engine's `docs/tenant-registry-and-clients.md`).
 - `FilesOrphanSweepController.cs` - `POST system/v1/files/orphan-sweep/{tenantId}?remove=false&gracePeriodMinutes=1440`: finds (dry run, the default) and removes (`remove=true`) orphaned GridFS bytes of linked binaries with the engine's `GridFsOrphanSweeper`; caller check `SystemAdministratorGuard` (shared with `reconcile-registry`: system-tenant token, user tokens need `AdminPanelManagement`, otherwise 403) plus `SystemAssetApiReadWritePolicy`; grace period default 24 h, minimum 10 min (400 below); returns a count report, logs counts only (see `docs/gridfs-orphan-sweep.md`)
 
 **Tenant APIs** (`TenantApi/v1/Controllers/`):
@@ -34,7 +34,18 @@ Located in versioned API folders:
   engine's reason-free conflicts: a caller took the deliberately vague *"Tenant ID is already in use"*
   from `Post` and then read the colliding tenant's database name, last error and lease owner from here.
 
-  **A stale child entry is removed, never deleted through.** Right after the ownership probe,
+  **Only registry-confirmed children.** Since the engine checks every child row against the platform registry
+  (same id, same database, the caller as parent), `IsChildTenantExistingAsync`, `TryGetChildTenantAsync`,
+  `TryGetChildTenantContextAsync` and the listings ignore a row of the caller's own registry that the platform
+  registry does not confirm: a forged row naming another tenant's database or a database registered to nobody, a
+  tenant that lost its platform row, a legacy platform row without a parent id. `Get(id)`, `Detach`, `Delete`,
+  `GetLifecycle`, `RecomputeDisplayNames`, `ReRunSetup` and `ClearCache` answer 404 for them; the listings leave them
+  out; `Clear` answers 400 (the engine refuses before any event). The probe of `Delete` runs **before** the lifecycle
+  store, the capability read and the tombstone: a tombstone that named a database no tenant claims would let the
+  settle sweep drop it.
+
+  **A stale child entry is removed, never deleted through.** Before the ownership probe (it touches only the
+  caller's own registry, and the strict probe would refuse the stale row),
   `Delete` calls the engine's `RemoveStaleChildTenantEntryAsync`: when the caller's registry still lists a
   tenant that is not registered as its child any more (deleted from the system tenant before the engine
   cleaned the parent row, or its id now used below another parent or on another database), only that row
@@ -98,11 +109,11 @@ Located in versioned API folders:
   the `TenantException.IsConflict → 409` / `IsTenantNotFound → 404` split — its `PersistenceException`
   branch used to swallow both into 400, the defect `Attach` had before.
 
-  Still open on this controller (filed separately): `ReRunSetup` and `ClearCache` accept any tenant id
-  with no subtree check — `ClearCache` still publishes update events for nonexistent tenants. The
-  damage is now self-limiting (the update-event consumer drops unregistered tenants and the drain loop
-  clears not-found entries terminally), but the missing subtree check remains. `Clear` has no
-  ownership probe, lifecycle guard or capability guard at all, and `Detach` (unlike `Delete`) still has
+  `ReRunSetup` and `ClearCache` act only on the caller's own tenant, a registry-confirmed child, or (from the
+  system tenant) any tenant; anything else answers 404 without a requeue or an event. Known limit: a child
+  tenant's administrator may still re-open its own provisioning, which puts it back to `Creating` and makes the
+  parent's `Delete` answer 409 until the reconciler finishes. `Clear` has no
+  lifecycle guard or capability guard (the engine refuses unconfirmed rows), and `Detach` (unlike `Delete`) still has
   no `Creating`/`Deleting` lifecycle guard — both are outside the capability guard.
 
   **Stream Data.** `StreamDataController.Disable` maps the engine's

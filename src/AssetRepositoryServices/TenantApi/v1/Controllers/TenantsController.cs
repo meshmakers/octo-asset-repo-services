@@ -401,12 +401,14 @@ public class TenantsController : ControllerBase
             using var session = await tenantContext.GetAdminSessionAsync();
             session.StartTransaction();
 
-            if (!await tenantContext.IsChildTenantExistingAsync(session, id))
+            // Only a child the platform registry confirms; a stale or forged row of this tenant's own registry
+            // answers like a missing tenant.
+            var octoTenant = await tenantContext.TryGetChildTenantAsync(session, id);
+            if (octoTenant == null)
             {
                 return NotFound();
             }
 
-            var octoTenant = await tenantContext.GetChildTenantAsync(session, id);
             await session.CommitTransactionAsync();
             return Ok(await CreateTenantDtoWithScratchAsync(octoTenant));
         }
@@ -909,12 +911,26 @@ public class TenantsController : ControllerBase
     [HttpPut("clearCache")]
     [Authorize(AssetRepositoryServiceConstants.TenantAdministrationPolicy)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> ClearCache([Required] string childTenantId)
     {
         try
         {
+            var tenantContext = await GetTenantContextAsync();
+            if (tenantContext == null)
+            {
+                return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+            }
+
+            // The update events reach every service of the platform: only for the caller's own tenant, a confirmed
+            // child, or (system tenant) any tenant.
+            if (!await IsOwnTenantOrConfirmedChildAsync(tenantContext, childTenantId))
+            {
+                return NotFound();
+            }
+
             var correlationId = Guid.NewGuid();
             await _distributionEventHubService.PublishAsync(
                 new PreUpdateTenant(childTenantId, correlationId, DateTime.Now));
@@ -1020,29 +1036,12 @@ public class TenantsController : ControllerBase
                 return BadRequest(new OperationFailedErrorDto("TenantId is required"));
             }
 
-            // Establish that the tenant is ours BEFORE consulting the platform-global lifecycle store.
-            // That store knows every tenant on the platform, so reading it first and answering on its
-            // contents leaked the provisioning state of tenants outside the caller's subtree — and it
-            // also forced the reply to be a generic "already in use", which reads as nonsense in
-            // response to a delete. With the ownership settled first, the guard below can say what it
-            // actually means (AB#4763).
-            using (var probeSession = await tenantContext.GetAdminSessionAsync())
-            {
-                probeSession.StartTransaction();
-                var isChild = await tenantContext.IsChildTenantExistingAsync(probeSession, childTenantId);
-                await probeSession.CommitTransactionAsync();
-
-                if (!isChild)
-                {
-                    return NotFound();
-                }
-            }
-
-            // AB#6759: the row may be stale — the tenant was deleted elsewhere (e.g. from the system tenant), or its
-            // id now belongs to a tenant under another parent. Then remove just that row and stop: no lifecycle
-            // tombstone, no events, no database drop, no scratch-marker or retry cleanup. All of those are keyed by
-            // the tenant id or the database name and would hit whatever tenant uses them today. Checked BEFORE the
-            // platform-global lifecycle store, which for a reused id describes the other tenant.
+            // The row may be stale: the tenant was deleted elsewhere (e.g. from the system tenant), or its id now
+            // belongs to a tenant under another parent. Then remove just that row of the caller's own registry and
+            // stop: no lifecycle tombstone, no events, no database drop, no scratch-marker or retry cleanup. All of
+            // those are keyed by the tenant id or the database name and would hit whatever tenant uses them today.
+            // Checked BEFORE the platform-global lifecycle store, which for a reused id describes the other tenant.
+            // It touches nothing but the caller's own registry, so it may run before the ownership probe.
             using (var staleSession = await tenantContext.GetAdminSessionAsync())
             {
                 staleSession.StartTransaction();
@@ -1053,9 +1052,28 @@ public class TenantsController : ControllerBase
                 {
                     _logger.LogWarning(
                         "Delete of tenant '{TenantId}' from '{ParentTenantId}' removed a stale child entry only; the " +
-                        "tenant was not registered as its child any more (AB#6759)", normalizedTenantId,
+                        "tenant was not registered as its child any more", normalizedTenantId,
                         tenantContext.TenantId);
                     return Ok();
+                }
+            }
+
+            // Establish that the tenant is ours BEFORE consulting the platform-global lifecycle store or writing
+            // the tombstone. That store knows every tenant on the platform, so reading it first leaked the
+            // provisioning state of tenants outside the caller's subtree (AB#4763); and a tombstone written for a
+            // tenant that is not ours would let the settle sweep drop a database that no tenant claims. The
+            // probe answers true only for a child the platform registry confirms - a row of the caller's own
+            // registry alone (forged, or a tenant that lost its platform row and waits for the reconcile) is not
+            // enough.
+            using (var probeSession = await tenantContext.GetAdminSessionAsync())
+            {
+                probeSession.StartTransaction();
+                var isChild = await tenantContext.IsChildTenantExistingAsync(probeSession, childTenantId);
+                await probeSession.CommitTransactionAsync();
+
+                if (!isChild)
+                {
+                    return NotFound();
                 }
             }
 
@@ -1280,7 +1298,9 @@ public class TenantsController : ControllerBase
     /// <summary>
     ///     Operator safety valve: re-opens a tenant's provisioning (resets it to Creating, clears the
     ///     attempt budget / last error / lease) so the background reconciler drives it to completion.
-    ///     Returns the updated lifecycle state, or 404 when the tenant has no lifecycle record (AB#4348).
+    ///     Returns the updated lifecycle state, or 404 when the tenant has no lifecycle record (AB#4348) or is
+    ///     neither the caller's own tenant nor a child the platform registry confirms (the system tenant may
+    ///     re-open any tenant).
     /// </summary>
     /// <param name="childTenantId">ID of the child tenant</param>
     [HttpPost("rerunSetup")]
@@ -1292,7 +1312,22 @@ public class TenantsController : ControllerBase
     {
         try
         {
-            var record = await _tenantLifecycleStore.RequeueForReconcileAsync(childTenantId.NormalizeString());
+            var tenantContext = await GetTenantContextAsync();
+            if (tenantContext == null)
+            {
+                return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+            }
+
+            // The lifecycle store is platform-global: without this check an administrator of any tenant re-opened
+            // the provisioning of any other tenant by its id. Anything outside the caller's reach answers like a
+            // missing tenant.
+            if (!await IsOwnTenantOrConfirmedChildAsync(tenantContext, childTenantId))
+            {
+                return NotFound();
+            }
+
+            var normalizedTenantId = childTenantId.NormalizeString();
+            var record = await _tenantLifecycleStore.RequeueForReconcileAsync(normalizedTenantId);
             if (record == null)
             {
                 return NotFound();
@@ -1304,6 +1339,29 @@ public class TenantsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
+    }
+
+    /// <summary>
+    ///     True when the caller of <paramref name="tenantContext" /> may act on <paramref name="childTenantId" /> through
+    ///     a platform-global store or event (lifecycle requeue, cache events): its own tenant, a child the platform
+    ///     registry confirms (<see cref="ITenantContext.IsChildTenantExistingAsync" />), or any tenant when the caller is
+    ///     the system tenant (the platform operator, also for a create that failed before its registry rows existed).
+    /// </summary>
+    private async Task<bool> IsOwnTenantOrConfirmedChildAsync(ITenantContext tenantContext, string childTenantId)
+    {
+        var normalizedTenantId = childTenantId.NormalizeString();
+        var callerTenantId = tenantContext.TenantId.NormalizeString();
+        if (normalizedTenantId == callerTenantId ||
+            callerTenantId == _systemConfiguration.Value.SystemTenantId.NormalizeString())
+        {
+            return true;
+        }
+
+        using var probeSession = await tenantContext.GetAdminSessionAsync();
+        probeSession.StartTransaction();
+        var isChild = await tenantContext.IsChildTenantExistingAsync(probeSession, childTenantId);
+        await probeSession.CommitTransactionAsync();
+        return isChild;
     }
 
     private static TenantLifecycleDto CreateLifecycleDto(TenantLifecycleRecord record)
