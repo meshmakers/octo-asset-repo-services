@@ -73,7 +73,7 @@ internal static class Helpers
             .ToArray();
 
         // AB#8705: person or client, from the token (types with a writeAccess block, AB#8574, check it).
-        // The client id names the caller in the engine's default writer rule log lines; it grants nothing. AB#10592: the
+        // The client id names the caller in the engine's default writer rule log lines; it grants nothing. The
         // rule (only the claim named exactly client_id, of authenticated identities, one value, the allow-list of
         // characters, at most 128) is the engine's RtLoggableCaller, shared by every service.
         return Runtime.Contracts.RtSecurityContext.ForUser(subjectId, roles,

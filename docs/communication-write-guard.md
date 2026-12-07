@@ -82,7 +82,7 @@ their own as well. Each of them enforces the type writer sets only when its own 
   operation of each write call, so the log store shows which callers and types are refused. An `ImportRt` job
   fails the whole file with the same message and a line of the same form when the bot service runs
   `TypeRolesMode=Enforce`; that line names the client of the caller's token, which travels with the job
-  (`ImportRtCommandRequest.InitiatedByClientId`, AB#10592; a job of an older asset repository names `none`).
+  (`ImportRtCommandRequest.InitiatedByClientId`; a job of an older asset repository names `none`).
 
 Both lines name the token's `client_id` (for a signed-in user the application the user signed in with), `none` without
 a usable one, and never carry a user's `sub` or name, a token, an entity id or attribute values.

@@ -242,7 +242,7 @@ public class ModelsController : ControllerBase
             return false;
         }
 
-        // AB#10592: the client id by the shared rule (RtLoggableCaller), the same value the session and ImportRt carry.
+        // The client id by the shared rule (RtLoggableCaller), the same value the session and ImportRt carry.
         caller = new ExportCaller(securityContext.SubjectId, securityContext.Roles.ToList(), securityContext.ClientId);
         return true;
     }
@@ -308,7 +308,7 @@ public class ModelsController : ControllerBase
                 InitiatedBySubjectId = caller.SubjectId,
                 InitiatedByPrincipalKind = caller.PrincipalKind,
                 InitiatedByRoleNames = caller.Roles.ToList(),
-                // AB#10592: the token's client id, so the import's log lines name the client, never the subject.
+                // The token's client id, so the import's log lines name the client, never the subject.
                 InitiatedByClientId = caller.ClientId
             };
             var r =

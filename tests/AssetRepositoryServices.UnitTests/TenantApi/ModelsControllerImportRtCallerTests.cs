@@ -101,7 +101,7 @@ public class ModelsControllerImportRtCallerTests
             .MustHaveHappenedOnceExactly();
     }
 
-    // AB#10592: the token's client id travels with the job, so the import's log lines name the client, never the sub.
+    // The token's client id travels with the job, so the import's log lines name the client, never the sub.
     [Fact]
     public async Task ImportRt_PassesTheTokensClientId_NeverTheSubAsClient()
     {
