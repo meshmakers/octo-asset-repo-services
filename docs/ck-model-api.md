@@ -158,7 +158,9 @@ folder, so the draft that `ValidateCk` judged can be imported as it is (MCP `val
 `TenantAssetApiReadOnlyPolicy`) hand the export to a bus command that the job service (octo-bot-services) runs as a Hangfire job.
 The job must run with the data permissions of the caller, so the controller builds the caller context with the mapping the GraphQL
 surface uses (`GraphQL.Helpers.GetSecurityContext(ClaimsPrincipal)`: subject from `sub` / NameIdentifier / `client_id`, roles from
-the identity's role claims and the `role` claim) plus the `client_id` claim, and sends it in the additive optional members
+the identity's role claims and the `role` claim) plus the client id by the engine's shared rule
+(`RtLoggableCaller.ClientIdFrom`: only the claim named exactly `client_id`, one value, allow-listed characters, at most 128;
+otherwise none, logged as `none`), and sends it in the additive optional members
 `InitiatedBySubjectId`, `InitiatedByRoleNames`, `InitiatedByClientId` of `ExportRtByQueryCommandRequest` /
 `ExportRtByDeepGraphCommandRequest` (octo-common-services).
 

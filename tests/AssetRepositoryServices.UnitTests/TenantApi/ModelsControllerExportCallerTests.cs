@@ -105,6 +105,35 @@ public class ModelsControllerExportCallerTests
             .MustHaveHappenedOnceExactly();
     }
 
+    // The export routes pass the client id by the shared rule: a forged, oversized or case-variant claim names none.
+    [Theory]
+    [InlineData("client_id", "forged'\nclient")]
+    [InlineData("client_id", "two words")]
+    [InlineData("Client_Id", "case-variant")]
+    public async Task ExportByQuery_TokenWithoutALoggableClientId_PassesNone(string claimType, string value)
+    {
+        SignIn(new Claim("sub", "user-sub-1"), new Claim("role", "Reader"), new Claim(claimType, value));
+
+        await _controller.ExportRtByQueryAsync(QueryDto());
+
+        A.CallTo(() => _exportByQuery.GetResponse<JobCreatedResponse>(
+                A<ExportRtByQueryCommandRequest>.That.Matches(r =>
+                    r.InitiatedBySubjectId == "user-sub-1" && r.InitiatedByClientId == null)))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ExportByQuery_OversizedClientId_PassesNone()
+    {
+        SignIn(new Claim("sub", "user-sub-1"), new Claim("client_id", new string('a', 129)));
+
+        await _controller.ExportRtByQueryAsync(QueryDto());
+
+        A.CallTo(() => _exportByQuery.GetResponse<JobCreatedResponse>(
+                A<ExportRtByQueryCommandRequest>.That.Matches(r => r.InitiatedByClientId == null)))
+            .MustHaveHappenedOnceExactly();
+    }
+
     [Fact]
     public async Task ClientCredentialsTokenWithoutSub_UsesTheClientIdAsSubject_NotTheSystem()
     {

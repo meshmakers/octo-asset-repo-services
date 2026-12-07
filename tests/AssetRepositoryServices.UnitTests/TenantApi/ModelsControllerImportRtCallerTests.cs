@@ -101,6 +101,36 @@ public class ModelsControllerImportRtCallerTests
             .MustHaveHappenedOnceExactly();
     }
 
+    // The token's client id travels with the job, so the import's log lines name the client, never the sub.
+    [Fact]
+    public async Task ImportRt_PassesTheTokensClientId_NeverTheSubAsClient()
+    {
+        SignIn(new Claim("sub", "user-sub-1"), new Claim("client_id", "octo-studio"));
+
+        await ImportAsync();
+
+        A.CallTo(() => _importRtCommandClient.GetResponse<JobCreatedResponse>(
+                A<ImportRtCommandRequest>.That.Matches(r =>
+                    r.InitiatedBySubjectId == "user-sub-1" && r.InitiatedByClientId == "octo-studio")))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("forged'\nclient")]
+    public async Task ImportRt_TokenWithoutALoggableClientId_PassesNone(string? clientId)
+    {
+        SignIn(clientId == null
+            ? [new Claim("sub", "user-sub-1")]
+            : [new Claim("sub", "user-sub-1"), new Claim("client_id", clientId)]);
+
+        await ImportAsync();
+
+        A.CallTo(() => _importRtCommandClient.GetResponse<JobCreatedResponse>(
+                A<ImportRtCommandRequest>.That.Matches(r => r.InitiatedByClientId == null)))
+            .MustHaveHappenedOnceExactly();
+    }
+
     [Theory]
     [InlineData("sub")]
     [InlineData("client_id")]

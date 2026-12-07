@@ -242,8 +242,8 @@ public class ModelsController : ControllerBase
             return false;
         }
 
-        caller = new ExportCaller(securityContext.SubjectId, securityContext.Roles.ToList(),
-            HttpContext.User.FindFirst("client_id")?.Value);
+        // The client id by the shared rule (RtLoggableCaller), the same value the session and ImportRt carry.
+        caller = new ExportCaller(securityContext.SubjectId, securityContext.Roles.ToList(), securityContext.ClientId);
         return true;
     }
 
@@ -307,7 +307,9 @@ public class ModelsController : ControllerBase
             {
                 InitiatedBySubjectId = caller.SubjectId,
                 InitiatedByPrincipalKind = caller.PrincipalKind,
-                InitiatedByRoleNames = caller.Roles.ToList()
+                InitiatedByRoleNames = caller.Roles.ToList(),
+                // The token's client id, so the import's log lines name the client, never the subject.
+                InitiatedByClientId = caller.ClientId
             };
             var r =
                 await _importRtCommandClient.GetResponse<JobCreatedResponse>(args);
