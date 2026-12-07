@@ -294,16 +294,16 @@ public class FilesRoleGateTests : IAsyncLifetime
     // ---- AB#6575: refused requests are visible -------------------------------------------------------
 
     [Fact]
-    public async Task Denials_AreCounted_WithTenantAccountAndAction_AndAllowedCallsAreNot()
+    public async Task Denials_AreCounted_WithTenantClientAndAction_NeverTheSubject_AndAllowedCallsAreNot()
     {
         var root = await _helpers.CreateRootAsync();
         var wkn = root.Entity.RtWellKnownName!;
         var folder = await _helpers.CreateFolderAsync(root, "Sig");
         var file = await _helpers.UploadAsync(folder, "s.txt", "s", FileConflictMode.Fail);
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var viewer = FilesTestFixture.CreateUser("sig-viewer-" + suffix, "FileViewer");
-        var nobody = FilesTestFixture.CreateUser("sig-nobody-" + suffix, "ReportingManagement");
-        var manager = FilesTestFixture.CreateUser("sig-manager-" + suffix, "FileManagement");
+        var viewer = FilesTestFixture.CreateUserOfClient("sig-viewer-" + suffix, "app-viewer-" + suffix, "FileViewer");
+        var nobody = FilesTestFixture.CreateUserOfClient("sig-nobody-" + suffix, "app-nobody-" + suffix, "ReportingManagement");
+        var manager = FilesTestFixture.CreateUserOfClient("sig-manager-" + suffix, "app-manager-" + suffix, "FileManagement");
 
         var seen = new global::System.Collections.Concurrent.ConcurrentBag<(long Value, Dictionary<string, object?> Tags)>();
         using var listener = new global::System.Diagnostics.Metrics.MeterListener();
@@ -330,12 +330,15 @@ public class FilesRoleGateTests : IAsyncLifetime
 
         var mine = seen.Where(m => ((string?)m.Tags["account"])?.EndsWith(suffix, StringComparison.Ordinal) == true).ToList();
         mine.Should().OnlyContain(m => m.Value == 1 && (string?)m.Tags["tenant_id"] == Repository.TenantId);
+        // The account label names the OAuth client of the token, never the user's sub (AB#10636).
         mine.Select(m => ((string?)m.Tags["account"], (string?)m.Tags["action"])).Should().BeEquivalentTo(new[]
         {
-            ("sig-nobody-" + suffix, "read"),
-            ("sig-viewer-" + suffix, "write"),
-            ("sig-viewer-" + suffix, "delete")
+            ("app-nobody-" + suffix, "read"),
+            ("app-viewer-" + suffix, "write"),
+            ("app-viewer-" + suffix, "delete")
         });
+        seen.SelectMany(m => m.Tags.Values).OfType<string>()
+            .Should().NotContain(v => v.StartsWith("sig-", StringComparison.Ordinal), "no metric label carries a sub");
     }
 
     // ---- tenant policies replace the baseline -------------------------------------------------------

@@ -10,8 +10,10 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
 ///
 ///     <para>
 ///         <b>Fault-only.</b> Only denials are counted, so the series set is bounded by the number of
-///         principals that are actually refused - the <c>account</c> label (subject id of the user or the
-///         client id, never a token) therefore stays small and is what lets the alert name the account.
+///         principals that are actually refused. The <c>account</c> label carries the OAuth client id of the caller's
+///         token (through <c>RtLoggableCaller</c>; never the user's <c>sub</c>, never a token), so it stays small and
+///         lets the alert name the calling application. The label keeps its name <c>account</c>: the Dash0 rule in
+///         meshmakers-infrastructure selects and groups by it.
 ///     </para>
 ///     Registered through the same meter as <see cref="CkModelObservabilityMetrics" />.
 /// </summary>
@@ -40,14 +42,14 @@ internal static class FilesAccessMetrics
         description: "Files API requests refused with 403 FORBIDDEN because the caller has no file role / data permission.");
 
     /// <summary>Counts one refused request.</summary>
-    public static void RecordAccessDenied(string tenantId, string account, string action) =>
+    public static void RecordAccessDenied(string tenantId, string clientId, string action) =>
         AccessDenied.Add(1,
             new KeyValuePair<string, object?>("tenant_id", tenantId),
-            new KeyValuePair<string, object?>("account", account),
+            new KeyValuePair<string, object?>("account", clientId),
             new KeyValuePair<string, object?>("action", action));
 
     /// <summary>
-    ///     Counts one tenant-mismatch refusal (AB#6579). Carries only the <c>action</c> label: tenant and account
+    ///     Counts one tenant-mismatch refusal (AB#6579). Carries only the <c>action</c> label: tenant and client
     ///     come from an unauthenticated-by-us route / foreign token and would make the cardinality attacker
     ///     controlled; they are in the warning log line instead.
     /// </summary>

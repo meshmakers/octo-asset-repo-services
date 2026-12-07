@@ -1,12 +1,13 @@
 using System.Security.Claims;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Observability;
+using Meshmakers.Octo.Runtime.Contracts;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.Services.Files;
 
 /// <summary>
 ///     What a foreign-tenant user token looks like: for the log line only, never a token and never a metric label.
 /// </summary>
-internal sealed record FilesTenantMismatch(string Account, string ClientId, string TokenTenantId);
+internal sealed record FilesTenantMismatch(string ClientId, string TokenTenantId);
 
 /// <summary>
 ///     The shared decision of the interim tenant guard on System.Files data (AB#6579 REST, AB#6624 GraphQL and
@@ -63,9 +64,9 @@ internal static class FilesTenantGuard
             return null;
         }
 
+        // The log line names the client (RtLoggableCaller), never the user's sub.
         return new FilesTenantMismatch(
-            user.FindFirstValue("sub") ?? user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown",
-            user.FindFirstValue("client_id") ?? "<none>",
+            RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user)),
             string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId);
     }
 
@@ -79,19 +80,19 @@ internal static class FilesTenantGuard
         if (mode == FilesTenantGuardMode.LogOnly)
         {
             logger.LogWarning(
-                "Files tenant_mismatch (LogOnly, request allowed) on {Surface}: user token of account '{Account}' " +
-                "(client '{ClientId}') was issued for tenant '{TokenTenantId}' but addresses tenant '{TenantId}' " +
+                "Files tenant_mismatch (LogOnly, request allowed) on {Surface}: user token of client '{ClientId}' " +
+                "was issued for tenant '{TokenTenantId}' but addresses tenant '{TenantId}' " +
                 "(AB#6579)",
-                surface, mismatch.Account, mismatch.ClientId, mismatch.TokenTenantId, routeTenantId);
+                surface, mismatch.ClientId, mismatch.TokenTenantId, routeTenantId);
             return false;
         }
 
         FilesAccessMetrics.RecordTenantMismatch();
         logger.LogWarning(
-            "Files API access denied (403) tenant_mismatch on {Surface}: user token of account '{Account}' " +
-            "(client '{ClientId}') was issued for tenant '{TokenTenantId}' but addresses tenant '{TenantId}' " +
+            "Files API access denied (403) tenant_mismatch on {Surface}: user token of client '{ClientId}' " +
+            "was issued for tenant '{TokenTenantId}' but addresses tenant '{TenantId}' " +
             "(AB#6579)",
-            surface, mismatch.Account, mismatch.ClientId, mismatch.TokenTenantId, routeTenantId);
+            surface, mismatch.ClientId, mismatch.TokenTenantId, routeTenantId);
         return true;
     }
 

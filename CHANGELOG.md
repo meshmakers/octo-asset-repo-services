@@ -16,6 +16,10 @@
   `ListedAdapters` grant that matches no adapter of the tenant is a warning of the install and update result
   (`UnmatchedAdapterReference`, engine message 58; new `Services/BlueprintGrantAdapterLookup`).
 
+- AB#10636 Fix (security): the Files API denial (`octo.files.access_denied`) and its warning, and the Files tenant-guard
+  lines, name the caller's OAuth client id instead of the subject. The metric label keeps its name `account` (the Dash0
+  rule groups by it); its value is now the client id (`none` when the token has none). Tests: `FilesNoSubjectLogTests`,
+  `FilesRoleGateTests`.
 - AB#10636 Fix (security): no asset repository log line names the caller's subject (`sub`) or user name any more. The
   forced-breaking-update and service-managed-import lines (`CallerDescription`, the private duplicate in
   `ModelsController` removed) say `user|service token of client '<id>'`; the unbounded-query and nested-navigation
