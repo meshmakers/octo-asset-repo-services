@@ -55,7 +55,8 @@ public class TenantMoveReportTests(IdentitySeedBlueprintFixture fixture)
                 await session.CommitTransactionAsync();
             }
 
-            var links = await TenantMoveReport.FindAffectedLinksAsync(fixture.GetSystemContext(), tenantId,
+            var links = await TenantMoveReport.FindAffectedLinksAsync(fixture.GetSystemContext(),
+                fixture.GetService<ICkCacheService>(), tenantId,
                 new HashSet<string>(["former"], StringComparer.OrdinalIgnoreCase));
 
             links.Should().HaveCount(2);
@@ -100,12 +101,11 @@ public class TenantMoveReportTests(IdentitySeedBlueprintFixture fixture)
                 AttributeValueTypesDto.IntegerArray => new List<long>(),
                 AttributeValueTypesDto.RecordArray => new List<RtRecord>(),
                 AttributeValueTypesDto.Enum => 0,
-                _ => null
+                _ => throw new InvalidOperationException(
+                    $"The test cannot fill the mandatory attribute '{attribute.AttributeName}' of type " +
+                    $"{attribute.ValueType}; extend FillMandatoryAttributesAsync.")
             };
-            if (value != null)
-            {
-                entity.SetAttributeRawValue(attribute.AttributeName, value);
-            }
+            entity.SetAttributeRawValue(attribute.AttributeName, value);
         }
     }
 

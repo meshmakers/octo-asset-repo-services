@@ -8,6 +8,7 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
+using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
@@ -916,7 +917,8 @@ public class TenantsController : ControllerBase
                 plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: false);
             }
 
-            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, plan, _logger));
+            var ckCacheService = HttpContext.RequestServices?.GetService<ICkCacheService>();
+            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, ckCacheService, plan, _logger));
         }
         catch (TenantMoveException e)
         {

@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
@@ -26,8 +27,8 @@ internal static class TenantMoveReport
     internal const string ProblemType = "https://schemas.meshmakers.cloud/errors/tenant-move";
 
     /// <summary>Builds the answer: the plan, the affected links found in the moved tenants and a summary line.</summary>
-    public static async Task<TenantMoveResultDto> BuildAsync(ISystemContext systemContext, TenantMovePlan plan,
-        ILogger logger)
+    public static async Task<TenantMoveResultDto> BuildAsync(ISystemContext systemContext,
+        ICkCacheService? ckCacheService, TenantMovePlan plan, ILogger logger)
     {
         var result = new TenantMoveResultDto
         {
@@ -51,8 +52,8 @@ internal static class TenantMoveReport
             {
                 try
                 {
-                    result.AffectedLinks.AddRange(await FindAffectedLinksAsync(systemContext, tenantId,
-                        formerAncestors));
+                    result.AffectedLinks.AddRange(await FindAffectedLinksAsync(systemContext, ckCacheService,
+                        tenantId, formerAncestors));
                 }
                 catch (Exception e)
                 {
@@ -72,10 +73,12 @@ internal static class TenantMoveReport
     /// <summary>
     ///     The OctoTenant identity providers whose parent and the mirrored clients whose provisioning ancestor is one of
     ///     <paramref name="formerAncestors" />, in <paramref name="tenantId" />. Read with the admin repository; a tenant
-    ///     whose CK models do not know one of the two types has none of it (each type is read on its own).
+    ///     whose loaded CK models do not know one of the two types has none of it (each type is read on its own). Any
+    ///     other read failure (e.g. a CK cache that is not loaded) propagates, so the tenant is reported as unchecked.
     /// </summary>
     internal static async Task<IReadOnlyList<TenantMoveAffectedLinkDto>> FindAffectedLinksAsync(
-        ISystemContext systemContext, string tenantId, IReadOnlySet<string> formerAncestors)
+        ISystemContext systemContext, ICkCacheService? ckCacheService, string tenantId,
+        IReadOnlySet<string> formerAncestors)
     {
         var tenantContext = await systemContext.TryFindTenantContextAsync(tenantId)
                             ?? throw new InvalidOperationException($"Tenant '{tenantId}' could not be resolved.");
@@ -83,7 +86,8 @@ internal static class TenantMoveReport
         using var session = await tenantContext.GetAdminSessionAsync();
         var links = new List<TenantMoveAffectedLinkDto>();
 
-        var providers = await ReadAllOfTypeAsync(repository, session, OctoTenantIdentityProviderCkTypeId);
+        var providers = await ReadAllOfTypeAsync(repository, session, ckCacheService, tenantId,
+            OctoTenantIdentityProviderCkTypeId);
         foreach (var provider in providers)
         {
             var parent = provider.GetAttributeValueOrDefault("ParentTenantId") as string;
@@ -104,7 +108,7 @@ internal static class TenantMoveReport
             });
         }
 
-        var clients = await ReadAllOfTypeAsync(repository, session, ClientCkTypeId);
+        var clients = await ReadAllOfTypeAsync(repository, session, ckCacheService, tenantId, ClientCkTypeId);
         foreach (var client in clients)
         {
             var source = client.GetAttributeValueOrDefault("ProvisionedByParentTenantId") as string;
@@ -127,15 +131,19 @@ internal static class TenantMoveReport
         return links;
     }
 
-    /// <summary>All entities of a CK type; none when the tenant's CK models do not know the type.</summary>
+    /// <summary>
+    ///     All entities of a CK type; none only when the tenant's CK cache is loaded and does not know the type. A cache
+    ///     that is not loaded (e.g. during a CK import) is no answer: the exception reaches the caller.
+    /// </summary>
     private static async Task<IEnumerable<RtEntity>> ReadAllOfTypeAsync(ITenantRepository repository,
-        IOctoSession session, RtCkId<CkTypeId> ckTypeId)
+        IOctoSession session, ICkCacheService? ckCacheService, string tenantId, RtCkId<CkTypeId> ckTypeId)
     {
         try
         {
             return (await repository.GetRtEntitiesByTypeAsync(session, ckTypeId, RtEntityQueryOptions.Create())).Items;
         }
-        catch (CkCacheException)
+        catch (CkCacheException) when (ckCacheService != null && ckCacheService.IsTenantLoaded(tenantId) &&
+                                       !ckCacheService.TryGetRtCkType(tenantId, ckTypeId, out _))
         {
             return [];
         }
