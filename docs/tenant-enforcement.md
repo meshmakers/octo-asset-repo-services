@@ -51,8 +51,9 @@ refusal end to end.
 
 `TenantAuthorizationOptions.UserTokenEnforcement` (`Disabled` does not exist; `LogOnly` | `Enforce`,
 platform default `Enforce`) is set to **`LogOnly`** in this service's `Program.cs`, i.e. no request
-outcome changes and every access an enforcing run would refuse is logged with subject, client id and
-both tenants (`... This would be denied with UserTokenEnforcement=Enforce`).
+outcome changes and every access an enforcing run would refuse is logged with the client id and both
+tenants, never the subject (`User token of client '<client_id>' was issued for tenant '<token tenant>' but addresses
+tenant '<route tenant>'. This would be denied with UserTokenEnforcement=Enforce`).
 
 **The flip is configuration-only; the rollback is LogOnly.** The code default is registered
 **before** `AddOctoTenantAuthorization(builder.Configuration)`, and `Program.cs` reads
@@ -156,8 +157,9 @@ let every token of the tenant read all stream data of types without a data polic
   `rows` / `aggregations`. Not gated: archive metadata (`rollupsFor`, `coverageFor`, `recomputeJobsFor`, `archivesStorageStats`,
   `rollupQueryMetadata`, `resolveSeriesQuery`) and archive entity queries (runtime queries, data policies only).
 - `Warn`: the read goes ahead; warning `Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn:
-  query {kind} in tenant {tenant} by subject {sub} / client {client_id} ...`, once per caller, tenant and query kind
-  per `WarnLogInterval`. Ids only, never token content.
+  query {kind} in tenant {tenant} by client {client_id} ...`, once per caller, tenant and query kind
+  per `WarnLogInterval`. The client id only (engine rule `RtLoggableCaller`, `none` when missing), never the subject
+  (`sub`) or token content.
 - `Enforce`: GraphQL error code `StreamDataReadRoleRequired` (`AssetRepositoryServiceConstants.StreamDataReadRoleRequiredCode`,
   mapped in `HandleException`), message names the three roles; nothing is read.
 - Always allowed: an `RtSecurityContext.IsSystem` context and an in-process execution without a principal (`GraphQlUserContext.User`
@@ -189,9 +191,10 @@ token with `octo_api.read_only` could mutate; the REST write policies already re
 
 Chart value: `services.assetRepository.enforceMutationScope` (boolean, default `false`) of the octo-mesh chart.
 
-- `false`: the mutation runs; one warning per mutation (not rate-limited), `GraphQL mutation by subject '{sub or client_id}'
+- `false`: the mutation runs; one warning per mutation (not rate-limited), `GraphQL mutation by client '{client_id}'
   without the 'octo_api' scope — would be rejected once GraphQl:EnforceMutationScope is enabled …`. The text names the
-  subject only; the tenant is in the request path of the log record. Never token content.
+  client only (`none` when the token carries none), never the subject (`sub`); the tenant is in the request
+  path of the log record. Never token content.
 - `true`: GraphQL error with `extensions.code` `FORBIDDEN` (`Statics.GraphQlForbidden`), message "GraphQL mutations require the 'octo_api' scope.";
   nothing runs and the gate writes no log line.
 - Not affected: CK method mutations (the method gateway requires `octo_api` in both modes, [method-gateway.md](method-gateway.md)),

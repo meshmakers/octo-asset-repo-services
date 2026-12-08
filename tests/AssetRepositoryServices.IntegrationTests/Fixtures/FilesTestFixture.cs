@@ -39,9 +39,18 @@ public class FilesTestFixture : GraphQlTestFixture
     /// </summary>
     public static ClaimsPrincipal PlainUser { get; } = CreateUser("plain-user");
 
-    public static ClaimsPrincipal CreateUser(string subject, params string[] roles)
+    public static ClaimsPrincipal CreateUser(string subject, params string[] roles) =>
+        CreateUserOfClient(subject, null, roles);
+
+    /// <summary>A user token issued to the OAuth client <paramref name="clientId" /> (claim <c>client_id</c>).</summary>
+    public static ClaimsPrincipal CreateUserOfClient(string subject, string? clientId, params string[] roles)
     {
         var claims = new List<Claim> { new("sub", subject), new(ClaimTypes.Name, subject) };
+        if (clientId != null)
+        {
+            claims.Add(new Claim("client_id", clientId));
+        }
+
         claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "IntegrationTests"));
     }

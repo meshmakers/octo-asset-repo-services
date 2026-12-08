@@ -528,6 +528,46 @@ public class ModelsControllerServiceManagedImportTests
             .MustHaveHappenedOnceExactly();
     }
 
+    // ---- the refusal line names the client, never the subject ----
+
+    [Fact]
+    public async Task Refusal_UserToken_LogsTheClient_NeverTheSubjectOrTheUserName()
+    {
+        _controller.ControllerContext.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("sub", "user-4711"), new Claim("name", "Ada Admin"), new Claim("client_id", "octo-studio"),
+            new Claim("role", "DataModelManagement")
+        ], "Bearer"));
+
+        var result = await _controller.ImportFromCatalogBatch(new ImportFromCatalogBatchRequestDto
+        {
+            CatalogName = "PublicGitHub", ModelIds = ["System.Identity-3.5.0"]
+        });
+
+        ShouldBeTheRefusal(result, "System.Identity-3.5.0");
+        var line = _logger.Entries.Should().ContainSingle(e => e.Message.StartsWith("Refused ImportFromCatalogBatch",
+            StringComparison.Ordinal)).Subject;
+        line.Level.Should().Be(LogLevel.Warning);
+        line.Message.Should().EndWith("by user token of client 'octo-studio'")
+            .And.NotContain("user-4711").And.NotContain("Ada Admin");
+    }
+
+    [Fact]
+    public async Task Refusal_ServiceToken_LogsTheServiceClient()
+    {
+        _controller.ControllerContext.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("client_id", "octo-pipeline-sa-1"), new Claim("role", "DataModelManagement")], "Bearer"));
+
+        await _controller.ImportFromCatalogBatch(new ImportFromCatalogBatchRequestDto
+        {
+            CatalogName = "PublicGitHub", ModelIds = ["System.Identity-3.5.0"]
+        });
+
+        _logger.Entries.Should().ContainSingle(e => e.Message.StartsWith("Refused ImportFromCatalogBatch",
+                StringComparison.Ordinal)).Which.Message.Should()
+            .EndWith("by service token of client 'octo-pipeline-sa-1'");
+    }
+
     // ---- the name rule ----
 
     [Theory]

@@ -22,22 +22,23 @@ public class FileSystemAccess(
 {
     /// <summary>
     ///     Makes a refused Files API request visible (AB#6575): counter <c>octo.files.access_denied</c> and a
-    ///     structured warning with tenant, account (subject id / client id - never a token) and action.
+    ///     structured warning with tenant, the caller's OAuth client id (<see cref="RtLoggableCaller" />; never the
+    ///     <c>sub</c>, never a token) and action.
     /// </summary>
     public void RecordDenied(string tenantId, RtSecurityContext securityContext, RtDataAction action)
     {
-        var account = string.IsNullOrEmpty(securityContext.SubjectId) ? "unknown" : securityContext.SubjectId;
+        var clientId = RtLoggableCaller.ClientName(securityContext.ClientId);
         var actionName = action switch
         {
             RtDataAction.Read => FilesAccessMetrics.ActionRead,
             RtDataAction.Delete => FilesAccessMetrics.ActionDelete,
             _ => FilesAccessMetrics.ActionWrite
         };
-        FilesAccessMetrics.RecordAccessDenied(tenantId, account, actionName);
+        FilesAccessMetrics.RecordAccessDenied(tenantId, clientId, actionName);
         logger.LogWarning(
-            "Files API access denied (403): tenant '{TenantId}', account '{Account}', action '{Action}'. " +
-            "Grant the role FileManagement (write) or FileViewer (read) to the account",
-            tenantId, account, actionName);
+            "Files API access denied (403): tenant '{TenantId}', client '{ClientId}', action '{Action}'. " +
+            "Grant the role FileManagement (write) or FileViewer (read) to the caller",
+            tenantId, clientId, actionName);
     }
 
     /// <summary>

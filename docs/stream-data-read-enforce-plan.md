@@ -84,7 +84,7 @@ of every gate check, on every cluster:
   `OctoMeshStreamDataReadWouldRefuse` must count it. Without that line the result is "not checked", not clean.
 
 Then, over the **last 7 days** before the gate check, the `Warn` lines of the gate (apart from the positive control) show no
-legitimate caller that would be refused. Every caller found (tenant, subject, client) is, before the switch, either
+legitimate caller that would be refused. Every caller found (tenant, client) is, before the switch, either
 
 1. **granted** a stream-data role (normally `StreamDataReader`, through a group where the tenant has one), written down
    with the octo-cli command that was run:
@@ -107,33 +107,36 @@ A caller whose last line is older than its role grant is resolved; lines keep sh
 
 ### Log lines (exact text, from `StreamDataReadRoleGate`)
 
-Both are `Warning` and name the query kind, tenant, subject and client id; never a token, a name or an e-mail address.
+Both are `Warning` and name the query kind, tenant and client id; never the subject (`sub`), a token, a name or an e-mail
+address.
 
 | Mode | Fixed part to search for |
 |---|---|
-| `Warn` | `Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query … in tenant … by subject … / client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]. This would be denied with StreamDataReadRoleEnforcement=Enforce` |
-| `Enforce` | `Stream-data read denied, stream-data role missing: query … in tenant … by subject … / client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]` |
+| `Warn` | `Stream-data read without a stream-data role allowed by StreamDataReadRoleEnforcement=Warn: query … in tenant … by client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]. This would be denied with StreamDataReadRoleEnforcement=Enforce` |
+| `Enforce` | `Stream-data read denied, stream-data role missing: query … in tenant … by client …, required any of [StreamDataReader,StreamDataWriter,StreamDataAdmin]` |
 
-A user token carries a subject and the client it signed in with (for example Refinery Studio); a client-credentials token
-carries the client id and no user subject. `Warn` lines are rate-limited per caller, tenant and query kind (default one
+The client is the token's `client_id` claim, sanitized by the engine's shared caller rule (`none` when the token has no
+loggable client id): for a user token the application the user signed in with (for example Refinery Studio), for a
+client-credentials token the client itself. The line does not say which user called; ask the tenant administrator of
+that client. `Warn` lines are rate-limited per caller, tenant and query kind (default one
 per hour per asset repository pod), so the line count is not the read count. `Enforce` lines are not rate-limited.
 
 ### Dash0 queries
 
 The Dash0 dataset is named after the cluster (`k8s.cluster.name` is empty; select the dataset). The structured-logging
-fields arrive as log attributes `TenantId`, `Subject`, `ClientId`, `QueryKind`, `RequiredRoles` and `RequestPath`; the
+fields arrive as log attributes `TenantId`, `ClientId`, `QueryKind`, `RequiredRoles` and `RequestPath`; the
 logger is the attribute `logger`; the whole line is the body and the log attribute `dash0.log.message`. Logs with D0QL
 (`sql`), time range = the last 7 days:
 
 ```sql
 -- Gate check: callers the switch would refuse, per tenant, caller and query kind
-SELECT log_attributes['TenantId'] AS tenant, log_attributes['Subject'] AS subject,
+SELECT log_attributes['TenantId'] AS tenant,
        log_attributes['ClientId'] AS client, log_attributes['QueryKind'] AS kind,
        count() AS lines, min(timestamp) AS first_seen, max(timestamp) AS last_seen
 FROM logs
 WHERE log_attributes['logger'] = 'Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils.StreamDataReadRoleGate'
   AND body LIKE '%This would be denied with StreamDataReadRoleEnforcement=Enforce%'
-GROUP BY tenant, subject, client, kind ORDER BY first_seen LIMIT 200
+GROUP BY tenant, client, kind ORDER BY first_seen LIMIT 200
 ```
 
 Cross-check with the body alone (`body LIKE '%StreamDataReadRoleEnforcement%'` must return the same lines) and open single
@@ -162,7 +165,7 @@ repository pods anyway, so plan for a normal rolling update.
 
 1. **Gate check**, recorded as a comment on the security work item: P1 to P4, coverage per day and the positive control
    (time, tenant, client, and that the query and the rule saw it), the query of the gate with its time range, every caller
-   found with tenant, subject or client and query kind, and for each the role granted (with the command) or
+   found with tenant, client and query kind, and for each the role granted (with the command) or
    the reason it is not legitimate.
 2. **Go** for this cluster: on test-2 the approval of the security work item, confirmed by the developer who runs the
    agent; on staging-1, prod-1 and prod-2 Gerald's go, in his own words.

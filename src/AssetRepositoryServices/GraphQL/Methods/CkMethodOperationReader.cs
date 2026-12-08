@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Security.Claims;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Methods.Authorization;
@@ -210,8 +211,8 @@ internal sealed class CkMethodOperationReader(
         // Debug, not Information: clients poll runtime.operations until an operation ends; the method call itself is logged
         // at Information by the gateway
         logger?.LogDebug(
-            "User token of subject '{Subject}' was issued for tenant '{TokenTenantId}' and reads ({Action}) the operations of the closed method list on its child tenant '{TenantId}'; allowed by the parent-tenant administration rule",
-            principal.SubjectId, principal.TokenTenantId, action, tenantId);
+            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and reads ({Action}) the operations of the closed method list on its child tenant '{TenantId}'; allowed by the parent-tenant administration rule",
+            RtLoggableCaller.ClientName(principal.TokenClientId), principal.TokenTenantId, action, tenantId);
         return CallerPath.Parent;
     }
 

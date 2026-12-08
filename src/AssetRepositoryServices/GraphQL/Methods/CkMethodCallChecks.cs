@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Audit;
@@ -81,6 +82,8 @@ internal static class CkMethodCallChecks
         Outcome = outcome,
         CallerSubject = principal?.SubjectId ?? user.FindFirst("client_id")?.Value,
         CallerName = user.FindFirst("name")?.Value,
+        // The service log line of the event names this client (the shared sanitizing rule), never the subject.
+        CallerClientId = RtLoggableCaller.ClientIdFrom(user),
         Duration = duration
     };
 }

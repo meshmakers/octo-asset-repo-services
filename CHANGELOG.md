@@ -16,6 +16,22 @@
   `ListedAdapters` grant that matches no adapter of the tenant is a warning of the install and update result
   (`UnmatchedAdapterReference`, engine message 58; new `Services/BlueprintGrantAdapterLookup`).
 
+- AB#10636 Fix (security): the Files API denial (`octo.files.access_denied`) and its warning, and the Files tenant-guard
+  lines, name the caller's OAuth client id instead of the subject. The metric label keeps its name `account` (the Dash0
+  rule groups by it); its value is now the client id (`none` when the token has none). Tests: `FilesNoSubjectLogTests`,
+  `FilesRoleGateTests`.
+- AB#10636 Fix (security): no asset repository log line names the caller's subject (`sub`) or user name any more. The
+  forced-breaking-update and service-managed-import lines (`CallerDescription`, the private duplicate in
+  `ModelsController` removed) say `user|service token of client '<id>'`; the unbounded-query and nested-navigation
+  inventory lines, the stream-data role gate lines, the mutation-scope line and the parent-tenant operations-read line
+  name the client id through the engine's `RtLoggableCaller` (sanitized, `none` when missing). The audit event of a
+  CK method call the gateway refuses carries the caller's client id, so its service log line names the client instead
+  of `none`. The Dash0 queries and sample lines of `docs/stream-data-read-enforce-plan.md`,
+  `docs/mutation-scope-enforce-plan.md`, `docs/runtime-query-guard.md` and `docs/tenant-enforcement.md` name and group
+  by the client now. Tests: `MutationScopeListenerNoSubjectLogTests`, `StreamDataReadRoleGateTests`,
+  `RuntimeQueryGuardTests`, `RuntimeQueryNestedNavigationGuardTests`, `CallerDescriptionTests`,
+  `ModelsControllerServiceManagedImportTests`, `CkMethodOperationReaderParentTenantTests`, `CkMethodGatewayAuditTests`,
+  the upgrade-guard controller tests.
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
   client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine

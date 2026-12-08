@@ -88,11 +88,11 @@ every gate check, on every cluster:
 - **Positive control**: right before the gate check, run one harmless GraphQL mutation on the cluster with a test token
   that carries `octo_api.read_only` but not `octo_api` (a client of an internal tenant, created for the test and named in
   the pre-write list; for example an update of an entity the test owns). Log-first lets it run; the gate query must
-  return its line (subject = the test client id) and the rule of P3 must count it. Without that line the result is "not
+  return its line (client = the test client id) and the rule of P3 must count it. Without that line the result is "not
   checked", not clean.
 
 Then, over the **last 7 days** before the gate check, the warnings of the gate (apart from the positive control) show no
-legitimate caller that would be refused. Every subject found is, before the switch, either
+legitimate caller that would be refused. Every client found is, before the switch, either
 
 1. **given the scope**: its client gets `octo_api` in its allowed scopes, and the caller requests it (a client-credentials
    call names the scope; an interactive app lists it in its OIDC scopes). Write down the octo-cli command that was run:
@@ -106,24 +106,25 @@ legitimate caller that would be refused. Every subject found is, before the swit
 2. **declared not legitimate** (the caller must not mutate through GraphQL, for example a read-only reporting client;
    enforcing refuses it on purpose), with the reason.
 
-A subject whose last line is older than its scope grant is resolved; lines keep showing it until the window has passed.
-A subject that shows new lines after its scope grant is reopened and must be resolved again before the switch.
+A client whose last line is older than its scope grant is resolved; lines keep showing it until the window has passed.
+A client that shows new lines after its scope grant is reopened and must be resolved again before the switch.
 
 ### Log line (exact text, from `MutationScopeListener`)
 
 `Warning`, logger `Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling.MutationScopeListener`:
 
 ```
-GraphQL mutation by subject '<subject>' without the 'octo_api' scope — would be rejected once GraphQl:EnforceMutationScope is enabled (… log-first)
+GraphQL mutation by client '<client_id>' without the 'octo_api' scope — would be rejected once GraphQl:EnforceMutationScope is enabled (… log-first)
 ```
 
 The text in brackets at the end names the change that introduced the gate; search for the fixed part before it.
 
-`<subject>` is the token's `sub` (a user) or, for a client-credentials token, its `client_id`; `<unknown>` when neither
-is present. The structured fields arrive as the log attributes `Subject` and `Scope` (`Scope` is the **required** scope
-`octo_api`, not the token's scopes); the record also carries `RequestPath` (`/tenants/<tenant>/graphQl`, the tenant) and
-`RequestId`. The text names no tenant and, for a user, not the client the user signed in with: ask the user's tenant
-administrator for that. A token value is never logged. The line is **not
+`<client_id>` is the token's `client_id` claim (for a user token the application the user signed in with, for a
+client-credentials token the client itself), sanitized by the engine's shared caller rule; `none` when the token has no
+loggable client id. The line never names the token's subject (`sub`) or a user name. The structured fields arrive as the
+log attributes `ClientId` and `Scope` (`Scope` is the **required** scope `octo_api`, not the token's scopes); the record
+also carries `RequestPath` (`/tenants/<tenant>/graphQl`, the tenant) and `RequestId`. The text names no tenant and no
+user: to find the user behind a client, ask the tenant administrator of that client. A token value is never logged. The line is **not
 rate-limited**: one line per mutation, so the line count is the mutation count.
 
 ### Dash0 queries
@@ -133,16 +134,16 @@ attribute `logger`; the whole line is the body and the log attribute `dash0.log.
 range = the last 7 days:
 
 ```sql
--- Gate check: subjects the switch would refuse
-SELECT log_attributes['Subject'] AS subject, count() AS mutations,
+-- Gate check: clients the switch would refuse (the line names the client, never the subject)
+SELECT log_attributes['ClientId'] AS client, count() AS mutations,
        min(timestamp) AS first_seen, max(timestamp) AS last_seen
 FROM logs
 WHERE log_attributes['logger'] = 'Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling.MutationScopeListener'
   AND body LIKE '%would be rejected once GraphQl:EnforceMutationScope is enabled%'
-GROUP BY subject ORDER BY first_seen
+GROUP BY client ORDER BY first_seen
 
 -- Completeness: the number of rows the gate check reviewed must equal this count
-SELECT count(DISTINCT log_attributes['Subject']) AS subjects
+SELECT count(DISTINCT log_attributes['ClientId']) AS clients
 FROM logs
 WHERE log_attributes['logger'] = 'Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling.MutationScopeListener'
   AND body LIKE '%would be rejected once GraphQl:EnforceMutationScope is enabled%'
@@ -158,9 +159,9 @@ GROUP BY day ORDER BY day
 ```
 
 Cross-check with the body alone (`body LIKE '%GraphQl:EnforceMutationScope%'` must return the same lines) and open single
-lines with `getLogRecords` (filter `otel.log.body` contains `EnforceMutationScope`) where a subject needs more context
-(pod, time of day). If the `Subject` attribute is empty, group by the body instead. The attribute `RequestPath`
-(`/tenants/<tenant>/graphQl`) names the tenant of the mutation; group by it as well when a subject needs its tenant.
+lines with `getLogRecords` (filter `otel.log.body` contains `EnforceMutationScope`) where a client needs more context
+(pod, time of day). If the `ClientId` attribute is empty, group by the body instead. The attribute `RequestPath`
+(`/tenants/<tenant>/graphQl`) names the tenant of the mutation; group by it as well when a client needs its tenant.
 D0QL rejects `position()`, `CASE`, `toDate` and `toStartOfDay`; use `LIKE`, `multiIf` and `substring`.
 
 ## Exact value
@@ -182,7 +183,7 @@ restart of the CD's rolling update.
 ## Switch, per cluster
 
 1. **Gate check**, recorded as a comment on the security work item: P1 to P4, coverage per day and the positive control
-   (time, test client, and that the query and the rule saw it), the queries with their time range, every subject found
+   (time, test client, and that the query and the rule saw it), the queries with their time range, every client found
    with its mutation count and last line, and for each the scope grant (with the command) or the reason it is not
    legitimate.
 2. **Go** for this cluster: on test-2 the approval of the security work item, confirmed by the developer who runs the
@@ -203,7 +204,7 @@ restart of the CD's rolling update.
      mutation means the gate wrote no line for it.
 
    Without both, the re-run is "not checked", never clean, and the switch waits: close the gap, or repeat the gate check.
-   With both, the result (apart from the positive control) is empty apart from subjects already resolved in step 1;
+   With both, the result (apart from the positive control) is empty apart from clients already resolved in step 1;
    otherwise repeat the gate check, since a go given on an older gate check does not cover new callers. Record the
    re-run (time, coverage per day with the release, the time of the fresh mutation and the `last_seen` of its line) in
    the comment of step 1.

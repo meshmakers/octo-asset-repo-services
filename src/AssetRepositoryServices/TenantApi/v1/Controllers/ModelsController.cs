@@ -1111,26 +1111,12 @@ public class ModelsController : ControllerBase
         {
             _logger.LogWarning(
                 "Forced breaking CK update on tenant {TenantId} by {Caller}: importing {UpdateSet} breaks {BlockerCount} installed model(s): {Blockers}",
-                tenantId, GetCallerDescription(), string.Join(", ", requested), blockers.Count,
+                tenantId, CallerDescription.From(HttpContext.User), string.Join(", ", requested), blockers.Count,
                 string.Join("; ", blockers.Select(b => $"{b.Dependent} [{b.Kind} {b.Subject}] by {b.Update}")));
             return null;
         }
 
         return CkUpgradeBlockedError.CreateResult(requested, blockers.ToList());
-    }
-
-    private string GetCallerDescription()
-    {
-        var user = HttpContext.User;
-        var subject = user.FindFirst(JwtClaimTypes.Subject)?.Value;
-        var clientId = user.FindFirst(JwtClaimTypes.ClientId)?.Value;
-        var name = user.FindFirst(JwtClaimTypes.Name)?.Value ?? user.Identity?.Name;
-
-        var parts = new List<string>();
-        if (!string.IsNullOrEmpty(subject)) parts.Add($"sub={subject}");
-        if (!string.IsNullOrEmpty(clientId)) parts.Add($"client_id={clientId}");
-        if (!string.IsNullOrEmpty(name)) parts.Add($"name={name}");
-        return parts.Count > 0 ? string.Join(" ", parts) : "unknown caller";
     }
 
     private async Task<CkCompiledModelRoot?> LoadCatalogModelAsync(CkModelId modelId,

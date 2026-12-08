@@ -250,8 +250,10 @@ public sealed class RuntimeQueryGuardTests : IDisposable
         act.Should().NotThrow();
         _logger.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
         var message = _logger.Entries[0].Message;
-        message.Should().Contain(CkTypeId).And.Contain(TenantId).And.Contain("studio").And.Contain("ListMessages")
+        message.Should().Contain(CkTypeId).And.Contain(TenantId).And.Contain("client studio").And.Contain("ListMessages")
             .And.Contain("NoFirst");
+        // The inventory line names the client, never the subject.
+        message.Should().NotContain("subject-1").And.NotContain("subject");
         _measurements.Should().ContainSingle();
         _measurements[0].Value.Should().Be(1);
         _measurements[0].Tags.Should().Contain(RuntimeQueryGuardMetrics.TenantLabel, TenantId)

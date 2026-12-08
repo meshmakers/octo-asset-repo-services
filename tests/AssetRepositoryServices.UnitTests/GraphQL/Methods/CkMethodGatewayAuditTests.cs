@@ -582,6 +582,46 @@ public class CkMethodGatewayAuditTests
         public string? Value { get; init; }
     }
 
+    public static TheoryData<string, string?, string> RefusalLogCallers => new()
+    {
+        // sub, client_id, the client the service log line names
+        { Caller, "octo-studio", "octo-studio" },
+        { "", "billing-service", "billing-service" },
+        { Caller, null, "none" },
+        { Caller, "evil' by admin\nforged", "none" },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusalLogCallers))]
+    public async Task ARefusalsServiceLogLine_NamesTheClient_NeverTheSubject(string sub, string? clientId,
+        string loggedClient)
+    {
+        var sink = new CapturingSink();
+        await using var provider = Provider(sink);
+        var claims = new List<Claim>();
+        if (sub.Length > 0)
+        {
+            claims.Add(new Claim("sub", sub));
+        }
+
+        if (clientId != null)
+        {
+            claims.Add(new Claim("client_id", clientId));
+        }
+
+        var user = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+
+        await provider.GetRequiredService<ICkMethodAuditRecorder>().RecordAsync(CkMethodCallChecks.RecordOf(Tenant,
+            Guid.NewGuid(), MethodId, CkType, Owner, CkMethodAuditRecord.GatewayTransport,
+            CkMethodErrorCodes.MethodForbidden, CkMethodPrincipal.FromClaimsPrincipal(user), user, TimeSpan.Zero),
+            TestContext.Current.CancellationToken);
+
+        var logMessage = Assert.Single(sink.Events).LogMessage;
+        Assert.NotNull(logMessage);
+        Assert.Contains($"invoked by client '{loggedClient}'", logMessage);
+        Assert.DoesNotContain(Caller, logMessage);
+    }
+
     private sealed class TouchHandler(bool throws = false) : ICkMethodHandler<TouchParameters, TouchResult>
     {
         public Task<CkMethodOutcome<TouchResult>> HandleAsync(CkMethodContext<TouchParameters> context,
