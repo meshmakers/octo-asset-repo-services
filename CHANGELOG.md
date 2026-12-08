@@ -54,6 +54,13 @@
   `RuntimeQueryGuardTests`, `RuntimeQueryNestedNavigationGuardTests`, `CallerDescriptionTests`,
   `ModelsControllerServiceManagedImportTests`, `CkMethodOperationReaderParentTenantTests`, `CkMethodGatewayAuditTests`,
   the upgrade-guard controller tests.
+
+- **AB#10509** - **A generic create or update with an unknown association role fails instead of dropping the association.** An entry
+  of `associations` whose `roleName` is not a navigation name of the entity's type (for example the role id
+  `System.Communication/HelmRepository` instead of `helmRepository`) used to be ignored: the mutation succeeded without
+  the edge. It now fails with `ASSET1004` and a message naming the role, the CK type and the navigation names the type
+  offers, and nothing of the mutation is written. Navigation names are matched as before (camelCase or PascalCase).
+
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
   client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine

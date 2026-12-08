@@ -14,7 +14,8 @@ internal sealed class RtEntityAssociationGenericInputType : InputObjectGraphType
         Description = "Input for modifying associations on a runtime entity";
 
         Field(x => x.RoleName, typeof(NonNullGraphType<StringGraphType>))
-            .Description("Name of the association role or navigation property");
+            .Description("Navigation name of the association role on the entity's type (for example 'ownedBy'), " +
+                         "not the role id; an unknown name fails the mutation");
         Field(x => x.Targets, typeof(NonNullGraphType<ListGraphType<RtAssociationInputDtoType>>))
             .Description("List of target entities to associate");
     }
@@ -26,7 +27,7 @@ internal sealed class RtEntityAssociationGenericInputType : InputObjectGraphType
 public class RtEntityAssociationGenericDto
 {
     /// <summary>
-    ///     Gets or sets the name of the association role or navigation property
+    ///     Gets or sets the navigation name of the association role on the entity's type
     /// </summary>
     public string RoleName { get; set; } = null!;
 

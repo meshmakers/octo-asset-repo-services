@@ -55,8 +55,8 @@ internal abstract class RtMutationBase : ObjectGraphType
         List<AssociationUpdateInfo> associations,
         bool isCreate)
     {
-        var ckTypeGraph =
-            ckCacheService.GetRtCkType(tenantId, rtEntity.CkTypeId ?? throw OctoGraphQLException.CkTypeIdUndefined());
+        var rtCkTypeId = rtEntity.CkTypeId ?? throw OctoGraphQLException.CkTypeIdUndefined();
+        var ckTypeGraph = ckCacheService.GetRtCkType(tenantId, rtCkTypeId);
 
         rtEntity.RtWellKnownName = rtEntityDto.RtWellKnownName;
 
@@ -75,9 +75,33 @@ internal abstract class RtMutationBase : ObjectGraphType
                     continue;
                 }
 
-                TryHandleOutboundAssoc(rtEntity, ckTypeGraph, item, associations);
+                if (TryHandleOutboundAssoc(rtEntity, ckTypeGraph, item, associations))
+                {
+                    continue;
+                }
+
+                if (IsAssociationEntry(item))
+                {
+                    throw OctoGraphQLException.UnknownAssociationRole(item.AttributeName, rtCkTypeId.ToString(),
+                        NavigationNamesOf(ckTypeGraph));
+                }
             }
         }
+    }
+
+    private static bool IsAssociationEntry(RtEntityAttributeDto item)
+    {
+        return item.Value is IEnumerable<RtAssociationInputDto>;
+    }
+
+    private static IReadOnlyList<string> NavigationNamesOf(CkTypeGraph ckTypeGraph)
+    {
+        var inboundNames = ckTypeGraph.Associations.In.All.Select(association => association.NavigationPropertyName);
+        var outboundNames = ckTypeGraph.Associations.Out.All.Select(association => association.NavigationPropertyName);
+        return inboundNames.Concat(outboundNames)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>
