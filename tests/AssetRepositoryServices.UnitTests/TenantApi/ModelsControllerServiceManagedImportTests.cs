@@ -11,6 +11,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.UpgradeGuard;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts.Serialization;
@@ -334,6 +335,47 @@ public class ModelsControllerServiceManagedImportTests
         var result = await _controller.ImportCk(Upload(zip, "models.zip", "application/zip"));
 
         result.Should().BeOfType<BadRequestObjectResult>();
+        NothingMayHaveBeenCachedQueuedOrWritten();
+    }
+
+    [Theory]
+    [InlineData(".*-1.0.0")]
+    [InlineData("'*-1.0.0'")]
+    public async Task ImportCk_ModelNameOfOnlyMetacharacters_IsAClientError_NamingTheFailedRule(string modelId)
+    {
+        var result = await _controller.ImportCk(YamlUpload(modelId));
+
+        var errorBody = result.Should().BeOfType<BadRequestObjectResult>().Subject.Value
+            .Should().BeOfType<OperationFailedErrorDto>().Subject;
+        errorBody.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        errorBody.Message.Should().Contain("model.yaml").And.Contain("'/modelId'")
+            .And.Contain("regular expression");
+        NothingMayHaveBeenCachedQueuedOrWritten();
+    }
+
+    [Fact]
+    public async Task ImportCk_EmptyFile_IsAClientError_WithStatusCode400InTheBody()
+    {
+        var result = await _controller.ImportCk(Upload([], "model.yaml", "application/x-yaml"));
+
+        var errorBody = result.Should().BeOfType<BadRequestObjectResult>().Subject.Value
+            .Should().BeOfType<OperationFailedErrorDto>().Subject;
+        errorBody.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        errorBody.Message.Should().Be("A CK model file is required.");
+        NothingMayHaveBeenCachedQueuedOrWritten();
+    }
+
+    [Fact]
+    public async Task ImportCk_ZipWithASecondEntryOfOnlyMetacharacters_IsAClientError_NamingTheEntryAndTheRule()
+    {
+        var zip = Zip(("a-basic.yaml", CompiledModel("Basic-2.6.0")), ("b-pattern.yaml", CompiledModel(".*-1.0.0")));
+
+        var result = await _controller.ImportCk(Upload(zip, "models.zip", "application/zip"));
+
+        var errorBody = result.Should().BeOfType<BadRequestObjectResult>().Subject.Value
+            .Should().BeOfType<OperationFailedErrorDto>().Subject;
+        errorBody.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        errorBody.Message.Should().Contain("b-pattern.yaml").And.Contain("'/modelId'");
         NothingMayHaveBeenCachedQueuedOrWritten();
     }
 

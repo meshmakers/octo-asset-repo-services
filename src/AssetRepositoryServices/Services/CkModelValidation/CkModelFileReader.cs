@@ -56,7 +56,7 @@ internal static class CkModelFileReader
         {
             // The serializer throws on a schema or parse error; that is an unreadable upload (400), not a fault (500).
             throw new InvalidOperationException(
-                $"The file '{fileName}' cannot be read as a compiled CK model: {e.Message}");
+                $"The file '{fileName}' cannot be read as a compiled CK model: {DescribeReadFailure(e)}");
         }
 
         if (model == null || operationResult.HasErrors || operationResult.HasFatalErrors)
@@ -130,7 +130,7 @@ internal static class CkModelFileReader
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     throw new InvalidOperationException(
-                        $"The zip entry '{entry.Name}' cannot be read as a compiled CK model: {e.Message}");
+                        $"The zip entry '{entry.Name}' cannot be read as a compiled CK model: {DescribeReadFailure(e)}");
                 }
 
                 if (model?.ModelId == null)
@@ -183,6 +183,35 @@ internal static class CkModelFileReader
     /// <inheritdoc cref="LooksLikeZip(byte[])" />
     public static bool LooksLikeZip(ReadOnlySpan<byte> upload) =>
         upload.Length >= 4 && upload[0] == 0x50 && upload[1] == 0x4B && upload[2] == 0x03 && upload[3] == 0x04;
+
+    /// <summary>
+    ///     The reason a compiled model could not be read: the exception's message and, for a schema validation failure,
+    ///     the rules the model broke (the first <see cref="MaxReportedSchemaFindings" />), so the caller learns what to fix.
+    /// </summary>
+    private static string DescribeReadFailure(Exception readFailure)
+    {
+        if (readFailure is not ModelParseException parseFailure)
+        {
+            return readFailure.Message;
+        }
+
+        var schemaFindings = parseFailure.OperationResult.Messages
+            .Select(message => message.MessageText)
+            .Where(messageText => !string.IsNullOrWhiteSpace(messageText))
+            .Distinct()
+            .ToList();
+        if (schemaFindings.Count == 0)
+        {
+            return readFailure.Message;
+        }
+
+        var reportedFindings = string.Join("; ", schemaFindings.Take(MaxReportedSchemaFindings));
+        var omittedCount = schemaFindings.Count - MaxReportedSchemaFindings;
+        var omittedNote = omittedCount > 0 ? $" (and {omittedCount} more)" : "";
+        return $"{readFailure.Message} Failed rules: {reportedFindings}{omittedNote}";
+    }
+
+    private const int MaxReportedSchemaFindings = 10;
 
     private static bool IsModelEntry(string entryName)
     {
