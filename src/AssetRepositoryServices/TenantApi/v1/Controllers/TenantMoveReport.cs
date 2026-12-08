@@ -11,9 +11,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
 
 /// <summary>
-///     The answer of a tenant move - the engine's plan or result, plus the identity providers and mirrored
-///     clients of the moved tenants that rely on a tenant which is no longer an ancestor afterwards. The move never
-///     changes them; the report says per item what happens to it, so nothing changes silently.
+///     The answer of a tenant move - the engine's plan or result, the client mirrors a former ancestor still tracks in
+///     the moved tenants (they block the move), and the identity providers and mirrored clients of
+///     the moved tenants that rely on a tenant which is no longer an ancestor afterwards. The move never changes them;
+///     the report says per item what happens to it, so nothing changes silently.
 /// </summary>
 internal static class TenantMoveReport
 {
@@ -24,11 +25,18 @@ internal static class TenantMoveReport
     /// <summary>CK type of the clients; a mirrored one carries the ancestor it was provisioned from.</summary>
     internal static readonly RtCkId<CkTypeId> ClientCkTypeId = new("System.Identity/Client");
 
+    /// <summary>
+    ///     CK type of the tracking rows a provisioning ancestor keeps per mirrored client and child tenant; the identity
+    ///     service's mirror sync and reconciliation work from them.
+    /// </summary>
+    internal static readonly RtCkId<CkTypeId> ClientMirrorCkTypeId = new("System.Identity/ClientMirror");
+
     internal const string ProblemType = "https://schemas.meshmakers.cloud/errors/tenant-move";
 
     /// <summary>Builds the answer: the plan, the affected links found in the moved tenants and a summary line.</summary>
     public static async Task<TenantMoveResultDto> BuildAsync(ISystemContext systemContext,
-        ICkCacheService? ckCacheService, TenantMovePlan plan, ILogger logger)
+        ICkCacheService? ckCacheService, TenantMovePlan plan, IReadOnlyList<TenantMoveTrackedMirrorDto> trackedMirrors,
+        ILogger logger)
     {
         var result = new TenantMoveResultDto
         {
@@ -42,8 +50,11 @@ internal static class TenantMoveReport
                 RegistryTenantId = c.RegistryTenantId, Change = c.Change, Description = c.Description
             }).ToList(),
             FormerAncestors = plan.FormerAncestors.ToList(),
-            MovedTenantIds = plan.MovedTenantIds.ToList()
+            MovedTenantIds = plan.MovedTenantIds.ToList(),
+            TrackedMirrors = trackedMirrors.ToList()
         };
+        var tracked = new HashSet<(string, string, string)>(trackedMirrors.Select(m =>
+            (m.ClientId.ToLowerInvariant(), m.TrackingTenantId.ToLowerInvariant(), m.TenantId.ToLowerInvariant())));
 
         if (plan.FormerAncestors.Count > 0)
         {
@@ -53,7 +64,7 @@ internal static class TenantMoveReport
                 try
                 {
                     result.AffectedLinks.AddRange(await FindAffectedLinksAsync(systemContext, ckCacheService,
-                        tenantId, formerAncestors));
+                        tenantId, formerAncestors, tracked));
                 }
                 catch (Exception e)
                 {
@@ -78,7 +89,8 @@ internal static class TenantMoveReport
     /// </summary>
     internal static async Task<IReadOnlyList<TenantMoveAffectedLinkDto>> FindAffectedLinksAsync(
         ISystemContext systemContext, ICkCacheService? ckCacheService, string tenantId,
-        IReadOnlySet<string> formerAncestors)
+        IReadOnlySet<string> formerAncestors,
+        IReadOnlySet<(string ClientId, string TrackingTenantId, string TenantId)>? tracked = null)
     {
         var tenantContext = await systemContext.TryFindTenantContextAsync(tenantId)
                             ?? throw new InvalidOperationException($"Tenant '{tenantId}' could not be resolved.");
@@ -117,20 +129,97 @@ internal static class TenantMoveReport
                 continue;
             }
 
+            var clientId = client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty;
+            var formerAncestor = source.Trim().ToLowerInvariant();
+            var isTracked = tracked != null &&
+                            tracked.Contains((clientId.ToLowerInvariant(), formerAncestor, tenantId.ToLowerInvariant()));
             links.Add(new TenantMoveAffectedLinkDto
             {
                 TenantId = tenantId,
                 Type = TenantMoveAffectedLinkDto.MirroredClientType,
                 Id = client.RtId.ToString(),
-                Name = client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty,
-                FormerAncestorTenantId = source.Trim().ToLowerInvariant(),
-                Effect = DescribeClientEffect(source.Trim().ToLowerInvariant(), tenantId,
-                    client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty)
+                Name = clientId,
+                FormerAncestorTenantId = formerAncestor,
+                Effect = DescribeClientEffect(formerAncestor, tenantId, clientId, isTracked)
             });
         }
 
         return links;
     }
+
+    /// <summary>
+    ///     The client mirrors that <paramref name="formerAncestors" /> track in <paramref name="movedTenantIds" />: their
+    ///     <c>ClientMirror</c> rows, the source the identity service's mirror sync and reconciliation work from (a mirror
+    ///     deleted in the child but still tracked counts, the reconciliation would re-create it). Read with the admin
+    ///     repository of each former ancestor; an ancestor whose loaded CK models do not know the type tracks none. Any
+    ///     other failure throws <see cref="TenantMoveMirrorCheckException" /> naming the ancestor: the caller refuses the
+    ///     move (fail-closed).
+    /// </summary>
+    internal static async Task<IReadOnlyList<TenantMoveTrackedMirrorDto>> FindTrackedMirrorsAsync(
+        ISystemContext systemContext, ICkCacheService? ckCacheService, IReadOnlyList<string> formerAncestors,
+        IReadOnlyList<string> movedTenantIds)
+    {
+        var moved = new HashSet<string>(movedTenantIds.Select(t => t.Trim()), StringComparer.OrdinalIgnoreCase);
+        var mirrors = new List<TenantMoveTrackedMirrorDto>();
+        foreach (var ancestor in formerAncestors)
+        {
+            try
+            {
+                var ancestorContext = await systemContext.TryFindTenantContextAsync(ancestor)
+                                      ?? throw new InvalidOperationException($"Tenant '{ancestor}' could not be resolved.");
+                var repository = ancestorContext.GetTenantRepositoryAsAdmin();
+                using var session = await ancestorContext.GetAdminSessionAsync();
+                var rows = await ReadAllOfTypeAsync(repository, session, ckCacheService, ancestor, ClientMirrorCkTypeId);
+                foreach (var row in rows)
+                {
+                    var child = row.GetAttributeValueOrDefault("ChildTenantId") as string;
+                    if (string.IsNullOrWhiteSpace(child) || !moved.Contains(child.Trim()))
+                    {
+                        continue;
+                    }
+
+                    mirrors.Add(new TenantMoveTrackedMirrorDto
+                    {
+                        ClientId = row.GetAttributeValueOrDefault("ParentClientId") as string ?? string.Empty,
+                        TrackingTenantId = ancestor.Trim().ToLowerInvariant(),
+                        TenantId = child.Trim().ToLowerInvariant()
+                    });
+                }
+            }
+            catch (Exception e)
+            {
+                throw new TenantMoveMirrorCheckException(ancestor, e);
+            }
+        }
+
+        return mirrors
+            .OrderBy(m => m.TrackingTenantId, StringComparer.Ordinal)
+            .ThenBy(m => m.TenantId, StringComparer.Ordinal)
+            .ThenBy(m => m.ClientId, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    ///     The refusal of a move while former ancestors track client mirrors in the moved tenants: <c>409</c>, code
+    ///     <see cref="TenantMoveProblemCodes.MirroredClientsTracked" />, every mirror in the message and in <c>mirrors</c>.
+    /// </summary>
+    internal static ObjectResult CreateMirroredClientsRefusal(TenantMovePlan plan,
+        IReadOnlyList<TenantMoveTrackedMirrorDto> mirrors)
+    {
+        var result = CreateProblemResult(TenantMoveProblemCodes.MirroredClientsTracked, TenantMoveSteps.Check,
+            DescribeMirrorRefusal(plan, mirrors));
+        ((ProblemDetails)result.Value!).Extensions["mirrors"] = mirrors;
+        return result;
+    }
+
+    internal static string DescribeMirrorRefusal(TenantMovePlan plan, IReadOnlyList<TenantMoveTrackedMirrorDto> mirrors) =>
+        $"Tenant '{plan.TenantId}' cannot move from '{plan.OldParentTenantId}' to '{plan.NewParentTenantId}': " +
+        $"{mirrors.Count} client mirror(s) in the moved tenants are still tracked by a tenant that would no longer be " +
+        "an ancestor, which would keep its access after the move: " +
+        string.Join("; ", mirrors.Select(m =>
+            $"client '{m.ClientId}' tracked by '{m.TrackingTenantId}' in '{m.TenantId}'")) +
+        ". Unprovision each in a context of its tracking tenant first (UnprovisionClientFromTenant -id <clientId> " +
+        "-ctid <tenantId>), then move again. Nothing was changed.";
 
     /// <summary>
     ///     All entities of a CK type; none only when the tenant's CK cache is loaded and does not know the type. A cache
@@ -158,18 +247,19 @@ internal static class TenantMoveReport
 
     /// <remarks>
     ///     The identity service's mirror reconciliation works from the tracking rows the provisioning ancestor keeps and
-    ///     has no subtree check: it keeps syncing the mirror after the move and re-creates it when it is deleted in the
-    ///     child, while removing a mirror (unprovision) is refused outside the ancestor's subtree. Deleting the original
-    ///     client in the ancestor removes its mirrors through the same reconciliation.
+    ///     has no subtree check: it would keep syncing a tracked mirror after the move and re-create it when it is
+    ///     deleted in the child, while removing a mirror (unprovision) is refused outside the ancestor's subtree. So a
+    ///     tracked mirror blocks the move; an untracked one (no row any more) is an ordinary client of the tenant.
     /// </remarks>
-    internal static string DescribeClientEffect(string formerAncestor, string tenantId, string clientId) =>
-        $"Not changed by the move, and '{formerAncestor}' keeps this access: the client keeps working in '{tenantId}' " +
-        $"with its roles and secrets, '{formerAncestor}' still tracks it as its mirror, and the identity service's " +
-        $"mirror reconciliation re-creates it from '{formerAncestor}' if it is deleted in '{tenantId}'. After the move " +
-        $"'{formerAncestor}' can no longer unprovision it. To end the access, unprovision it before the move in a " +
-        $"context of '{formerAncestor}' (UnprovisionClientFromTenant -id {clientId} -ctid {tenantId}); after the move " +
-        $"only deleting client '{clientId}' in '{formerAncestor}' (which removes all its mirrors) or moving the tenant " +
-        "back and unprovisioning ends it.";
+    internal static string DescribeClientEffect(string formerAncestor, string tenantId, string clientId, bool tracked) =>
+        tracked
+            ? $"Blocks the move: '{formerAncestor}' still tracks this mirror and would keep its access after the move " +
+              $"(the identity service would keep syncing it and re-create it if deleted in '{tenantId}', and " +
+              $"'{formerAncestor}' could no longer unprovision it). Unprovision it first in a context of " +
+              $"'{formerAncestor}' (UnprovisionClientFromTenant -id {clientId} -ctid {tenantId})."
+            : $"Not changed by the move. '{formerAncestor}' no longer tracks this mirror, so nothing syncs or re-creates " +
+              $"it from there: it stays in '{tenantId}' as an ordinary client with its roles and secrets. Delete it in " +
+              $"'{tenantId}' if it is no longer needed.";
 
     private static string BuildSummary(TenantMoveResultDto result)
     {
@@ -177,6 +267,12 @@ internal static class TenantMoveReport
         var summary = $"{verb} tenant '{result.TenantId}' from '{result.OldParentTenantId}' to " +
                       $"'{result.NewParentTenantId}' ({result.MovedTenantIds.Count} tenant(s) with its descendants); " +
                       $"{result.AffectedLinks.Count} identity link(s) rely on a former ancestor";
+        if (result.TrackedMirrors.Count > 0)
+        {
+            summary += $"; refused while {result.TrackedMirrors.Count} client mirror(s) are tracked by a former " +
+                       "ancestor - unprovision them first";
+        }
+
         if (result.UncheckedTenantIds.Count > 0)
         {
             summary += $"; identity links of {result.UncheckedTenantIds.Count} tenant(s) could not be checked";
@@ -192,7 +288,8 @@ internal static class TenantMoveReport
         TenantMoveErrorCodes.TenantManagementRequired => StatusCodes.Status403Forbidden,
         TenantMoveErrorCodes.TenantNotFound or TenantMoveErrorCodes.NewParentNotFound => StatusCodes.Status404NotFound,
         TenantMoveErrorCodes.Cycle or TenantMoveErrorCodes.AlreadyChild or TenantMoveErrorCodes.OwnedByAnotherInstance
-            or TenantMoveErrorCodes.ScratchTenant or TenantMoveErrorCodes.ConcurrentChange =>
+            or TenantMoveErrorCodes.ScratchTenant or TenantMoveErrorCodes.ConcurrentChange
+            or TenantMoveProblemCodes.MirroredClientsTracked =>
             StatusCodes.Status409Conflict,
         _ => StatusCodes.Status500InternalServerError
     };
@@ -215,4 +312,11 @@ internal static class TenantMoveReport
         problem.Extensions["step"] = step;
         return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
     }
+}
+
+/// <summary>The client mirrors a former ancestor tracks could not be read; the move is refused (fail-closed).</summary>
+internal sealed class TenantMoveMirrorCheckException(string tenantId, Exception inner)
+    : Exception($"The client mirrors tracked by tenant '{tenantId}' could not be read.", inner)
+{
+    public string TenantId { get; } = tenantId;
 }

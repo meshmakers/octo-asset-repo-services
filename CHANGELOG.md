@@ -7,11 +7,19 @@
   and the new parent). Works while capabilities are enabled (no 409 as with detach). The answer
   (`TenantMoveResultDto`) lists the registry changes, the former ancestors, the tenants that move with it and every
   OctoTenant identity provider and mirrored client of the moved tenants that names a former ancestor, with its effect
-  (report only, nothing changed). Refusals answer problem details with `code`, `message` and `step`
+  (the move does not change them). Refusals answer problem details with `code`, `message` and `step`
   (`TenantMoveProblemCodes`): 400, 403 `TenantManagementRequired` (also for a tenant that does not exist, no oracle),
   404 (system tenant only), 409 (cycle, already child, other instance, scratch tenant of its parent, concurrent
   change), 500 (failed step, outcome unknown). Needs engine-mongodb and octo-sdk of AB#9631 (merge order: those
   first).
+- **AB#9631** (security) - the tenant move is refused (409 `TenantMoveMirroredClientsTracked`, nothing
+  written) while a tenant that is an ancestor before the move and not after it still tracks client mirrors in the moved
+  tenants (its `System.Identity/ClientMirror` rows): it would keep its access, because identity's mirror reconciliation
+  keeps syncing and re-creating a tracked mirror and the former ancestor could no longer unprovision it. The problem
+  details name every mirror (`mirrors`: client id, tracking tenant, tenant) and the message says to unprovision them
+  first (`UnprovisionClientFromTenant -id <client> -ctid <tenant>` in the tracking tenant); a dry run lists them in
+  `trackedMirrors`. Unreadable tracking rows refuse the move too (500 `TenantMoveFailed`, fail-closed). Mirrors of an
+  ancestor that stays an ancestor do not block.
 - **AB#6550** (security) - a blueprint seed with a pipeline role grant for all adapters
   (`System.Communication/PipelineRoleGrant`, scope `AllAdapters`) is installed, re-applied or updated only by a caller
   of the target tenant that holds `UserManagement`; without such a caller (background apply, tenant create by a parent

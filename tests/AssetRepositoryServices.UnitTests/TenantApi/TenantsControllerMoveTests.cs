@@ -26,6 +26,8 @@ namespace AssetRepositoryServices.UnitTests.TenantApi;
 ///     <c>POST {tenantId}/v1/tenants/move</c>. The engine checks everything first as a dry run (reach of the
 ///     calling tenant included), then the scratch rule, then the move; every refusal answers problem details with its
 ///     code, status and step and moves nothing; the answer lists the identity links of former ancestors per item.
+///     Client mirrors that a former ancestor still tracks in the moved tenants refuse the move before any
+///     write, naming each; a dry run lists them.
 /// </summary>
 public class TenantsControllerMoveTests
 {
@@ -55,17 +57,43 @@ public class TenantsControllerMoveTests
     }
 
     private static TenantMovePlan Plan(bool dryRun, bool moved, params string[] formerAncestors) =>
+        Plan(dryRun, moved, formerAncestors, ["t1"]);
+
+    private static TenantMovePlan Plan(bool dryRun, bool moved, string[] formerAncestors, string[] movedTenantIds) =>
         new("t1", "t1", "o1", "n1",
             [new TenantMoveRegistryChange("octosystem", "update", "platform row")],
-            formerAncestors, ["t1"], dryRun, moved);
+            formerAncestors, movedTenantIds, dryRun, moved);
 
-    private void EngineAnswers(params string[] formerAncestors)
+    private void EngineAnswers(params string[] formerAncestors) => EngineAnswersMoving(formerAncestors, ["t1"]);
+
+    private void EngineAnswersMoving(string[] formerAncestors, string[] movedTenantIds)
     {
         A.CallTo(() => _tenantContext.MoveChildTenantAsync("t1", "n1", true))
-            .Returns(Plan(true, false, formerAncestors));
+            .Returns(Plan(true, false, formerAncestors, movedTenantIds));
         A.CallTo(() => _tenantContext.MoveChildTenantAsync("t1", "n1", false))
-            .Returns(Plan(false, true, formerAncestors));
+            .Returns(Plan(false, true, formerAncestors, movedTenantIds));
+        foreach (var ancestor in formerAncestors)
+        {
+            Tracks(ancestor);
+        }
     }
+
+    /// <summary>The ClientMirror rows <paramref name="trackingTenantId" /> keeps (client id, child tenant).</summary>
+    private void Tracks(string trackingTenantId, params (string ClientId, string ChildTenantId)[] mirrors)
+    {
+        var context = A.Fake<ITenantContext>();
+        var repository = A.Fake<ITenantRepository>();
+        A.CallTo(() => _systemContext.TryFindTenantContextAsync(trackingTenantId)).Returns(context);
+        A.CallTo(() => context.GetTenantRepositoryAsAdmin()).Returns(repository);
+        A.CallTo(() => context.GetAdminSessionAsync()).Returns(A.Fake<IOctoAdminSession>());
+        A.CallTo(() => repository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, TenantMoveReport.ClientMirrorCkTypeId,
+                A<RtEntityQueryOptions>._, null, null))
+            .Returns(ResultSet(mirrors.Select(m => Entity(("ParentClientId", m.ClientId),
+                ("ParentTenantId", trackingTenantId), ("ChildTenantId", m.ChildTenantId))).ToArray()));
+    }
+
+    private void RealMoveMustNotHaveHappened() =>
+        A.CallTo(() => _tenantContext.MoveChildTenantAsync(A<string>._, A<string>._, false)).MustNotHaveHappened();
 
     private void EngineRefuses(string code, string step = TenantMoveSteps.Check) =>
         A.CallTo(() => _tenantContext.MoveChildTenantAsync(A<string>._, A<string>._, A<bool>._))
@@ -226,8 +254,8 @@ public class TenantsControllerMoveTests
         var client = dto.AffectedLinks.Single(l => l.Type == TenantMoveAffectedLinkDto.MirroredClientType);
         client.Name.Should().Be("o1-app");
         client.FormerAncestorTenantId.Should().Be("o1");
-        client.Effect.Should().Contain("keeps this access").And.Contain("re-creates it")
-            .And.Contain("UnprovisionClientFromTenant -id o1-app -ctid t1");
+        // Untracked by o1 (no ClientMirror row): an ordinary client of t1 after the move.
+        client.Effect.Should().Contain("no longer tracks this mirror").And.Contain("ordinary client");
         dto.UncheckedTenantIds.Should().BeEmpty();
         dto.Summary.Should().Contain("2 identity link(s)");
     }
@@ -244,6 +272,101 @@ public class TenantsControllerMoveTests
         dto.Moved.Should().BeTrue();
         dto.UncheckedTenantIds.Should().Equal("t1");
         dto.Summary.Should().Contain("could not be checked");
+    }
+
+    [Fact]
+    public async Task Move_WhenTheFormerParentTracksAMirror_IsRefusedNamingIt_AndMovesNothing()
+    {
+        EngineAnswers("o1");
+        Tracks("o1", ("o1-app", "t1"), ("o1-app", "elsewhere"));
+
+        var result = await _controller.Move("t1", "n1");
+
+        var problem = Problem(result, StatusCodes.Status409Conflict);
+        problem.Extensions["code"].Should().Be(TenantMoveProblemCodes.MirroredClientsTracked);
+        problem.Extensions["step"].Should().Be(TenantMoveSteps.Check);
+        var mirror = problem.Extensions["mirrors"].Should().BeAssignableTo<IReadOnlyList<TenantMoveTrackedMirrorDto>>()
+            .Subject.Should().ContainSingle().Subject;
+        mirror.ClientId.Should().Be("o1-app");
+        mirror.TrackingTenantId.Should().Be("o1");
+        mirror.TenantId.Should().Be("t1");
+        problem.Detail.Should().Contain("client 'o1-app' tracked by 'o1' in 't1'")
+            .And.Contain("UnprovisionClientFromTenant").And.Contain("Nothing was changed");
+        RealMoveMustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Move_WhenAHigherFormerAncestorTracksAMirrorInADescendant_IsRefused_AndMovesNothing()
+    {
+        EngineAnswersMoving(["o1", "g1"], ["t1", "t2"]);
+        Tracks("g1", ("g1-app", "t2"));
+
+        var result = await _controller.Move("t1", "n1");
+
+        var problem = Problem(result, StatusCodes.Status409Conflict);
+        problem.Extensions["code"].Should().Be(TenantMoveProblemCodes.MirroredClientsTracked);
+        problem.Detail.Should().Contain("client 'g1-app' tracked by 'g1' in 't2'");
+        RealMoveMustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Move_MirrorsTrackedByAnAncestorThatStaysAnAncestor_DoNotBlock()
+    {
+        // c1 is an ancestor before and after the move (not in FormerAncestors): its mirrors keep a valid owner.
+        EngineAnswers("o1");
+        Tracks("c1", ("c1-app", "t1"));
+
+        var result = await _controller.Move("t1", "n1");
+
+        var dto = result.Should().BeOfType<OkObjectResult>().Subject.Value.As<TenantMoveResultDto>();
+        dto.Moved.Should().BeTrue();
+        dto.TrackedMirrors.Should().BeEmpty();
+        A.CallTo(() => _systemContext.TryFindTenantContextAsync("c1")).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Move_WithoutTrackedMirrorsInTheMovedTenants_Moves()
+    {
+        EngineAnswers("o1");
+        Tracks("o1", ("o1-app", "sibling"));
+
+        var result = await _controller.Move("t1", "n1");
+
+        var dto = result.Should().BeOfType<OkObjectResult>().Subject.Value.As<TenantMoveResultDto>();
+        dto.Moved.Should().BeTrue();
+        dto.TrackedMirrors.Should().BeEmpty();
+        A.CallTo(() => _tenantContext.MoveChildTenantAsync("t1", "n1", false)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Move_DryRun_ListsTheTrackedMirrors_AndWritesNothing()
+    {
+        EngineAnswersMoving(["o1", "g1"], ["t1", "t2"]);
+        Tracks("o1", ("o1-app", "t1"));
+        Tracks("g1", ("g1-app", "t2"));
+
+        var result = await _controller.Move("t1", "n1", dryRun: true);
+
+        var dto = result.Should().BeOfType<OkObjectResult>().Subject.Value.As<TenantMoveResultDto>();
+        dto.DryRun.Should().BeTrue();
+        dto.TrackedMirrors.Select(m => $"{m.ClientId}|{m.TrackingTenantId}|{m.TenantId}").Should()
+            .Equal("g1-app|g1|t2", "o1-app|o1|t1");
+        dto.Summary.Should().Contain("refused while 2 client mirror(s) are tracked");
+        RealMoveMustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Move_WhenAFormerAncestorsTrackingRowsCannotBeRead_IsRefused_AndMovesNothing()
+    {
+        EngineAnswers("o1");
+        A.CallTo(() => _systemContext.TryFindTenantContextAsync("o1")).Returns((ITenantContext?)null);
+
+        var result = await _controller.Move("t1", "n1");
+
+        var problem = Problem(result, StatusCodes.Status500InternalServerError);
+        problem.Extensions["code"].Should().Be(TenantMoveErrorCodes.Failed);
+        problem.Detail.Should().Contain("'o1'").And.Contain("Nothing was changed");
+        RealMoveMustNotHaveHappened();
     }
 
     private static RtEntity Entity(params (string Name, object Value)[] attributes)

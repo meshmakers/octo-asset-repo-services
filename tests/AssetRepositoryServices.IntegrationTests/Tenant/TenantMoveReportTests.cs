@@ -13,7 +13,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Tenant;
 
 /// <summary>
-///     Abuse case 6 of the tenant move: the move report reads the real <c>System.Identity</c> entities of a tenant (CK model
+///     Abuse case 6 of the tenant move (and the ClientMirror tracking rows of a former ancestor that block it): the move report reads the real <c>System.Identity</c> entities of a tenant (CK model
 ///     snapshot System.Identity-3.0.0) and lists exactly the OctoTenant identity providers and mirrored clients that name a
 ///     former ancestor - by the attribute names the identity service writes (<c>ParentTenantId</c>,
 ///     <c>ProvisionedByParentTenantId</c>, <c>Name</c>, <c>ClientId</c>, <c>IsEnabled</c>).
@@ -73,6 +73,52 @@ public class TenantMoveReportTests(IdentitySeedBlueprintFixture fixture)
         finally
         {
             await fixture.DropTenantAsync(tenantId);
+        }
+    }
+
+    [Fact(Timeout = 240_000)]
+    public async Task FindTrackedMirrors_ReadsTheClientMirrorRowsOfTheFormerAncestor_ForMovedTenantsOnly()
+    {
+        // The refusal reads the tracking rows identity's mirror sync and reconciliation work from
+        // (System.Identity/ClientMirror in the ancestor), by the attribute names identity writes.
+        var ct = TestContext.Current.CancellationToken;
+        var ancestorId = await fixture.CreateTenantAsync("mvanc");
+        try
+        {
+            var ancestor = await fixture.GetSystemContext().FindTenantContextAsync(ancestorId);
+            var op = new OperationResult();
+            await ancestor.ImportCkModelAsync(new CkModelId(SystemIdentitySnapshotCkModel.ModelFullName), op);
+            op.HasErrors.Should().BeFalse(string.Join("; ", op.Messages.Select(m => m.MessageText)));
+
+            var rowOfMoved = NewEntity(TenantMoveReport.ClientMirrorCkTypeId, ("ParentClientId", "anc-app"),
+                ("ParentTenantId", ancestorId), ("ChildTenantId", "Moved-Child"), ("SecretHashVersion", 1L));
+            var rowOfOther = NewEntity(TenantMoveReport.ClientMirrorCkTypeId, ("ParentClientId", "anc-app"),
+                ("ParentTenantId", ancestorId), ("ChildTenantId", "other-child"), ("SecretHashVersion", 1L));
+
+            var repository = await fixture.GetRuntimeRepositoryProvider().GetRepositoryAsync(ancestorId, ct);
+            using (var session = await repository!.GetSessionAsync())
+            {
+                session.StartTransaction();
+                foreach (var entity in new[] { rowOfMoved, rowOfOther })
+                {
+                    await FillMandatoryAttributesAsync(repository, entity);
+                    await repository.InsertOneRtEntityAsync(session, entity);
+                }
+
+                await session.CommitTransactionAsync();
+            }
+
+            var mirrors = await TenantMoveReport.FindTrackedMirrorsAsync(fixture.GetSystemContext(),
+                fixture.GetService<ICkCacheService>(), [ancestorId], ["moved-child", "moved-grandchild"]);
+
+            var mirror = mirrors.Should().ContainSingle().Subject;
+            mirror.ClientId.Should().Be("anc-app");
+            mirror.TrackingTenantId.Should().Be(ancestorId);
+            mirror.TenantId.Should().Be("moved-child");
+        }
+        finally
+        {
+            await fixture.DropTenantAsync(ancestorId);
         }
     }
 

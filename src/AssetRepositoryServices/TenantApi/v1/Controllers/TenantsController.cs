@@ -869,9 +869,14 @@ public class TenantsController : ControllerBase
     ///     the calling tenant itself or one of its registered children; the system tenant administers every tenant. The
     ///     platform registry row of the tenant, the old parent's child row and the new parent's child row change in one
     ///     transaction; the tenant's database, capabilities, adapters and clients are not touched (no 409 while
-    ///     capabilities are enabled). The answer lists the identity providers and mirrored clients of the moved tenants
-    ///     that name a former ancestor, with the effect per item; the move does not change them. With
-    ///     <c>dryRun=true</c> nothing is written. Refusals answer problem details with a <c>code</c>
+    ///     capabilities are enabled). The move is refused (<c>409</c>,
+    ///     <see cref="TenantMoveProblemCodes.MirroredClientsTracked" />) while a tenant that is an ancestor before the
+    ///     move and not after it tracks client mirrors in the moved tenants; the problem details name every mirror
+    ///     (<c>mirrors</c>), the admin unprovisions them in that tenant first. When those tracking rows cannot be read the
+    ///     move is refused as well (<c>500</c>, <see cref="TenantMoveProblemCodes.Failed" />). The answer lists the
+    ///     identity providers and mirrored clients of the moved tenants that name a former ancestor, with the effect per
+    ///     item; the move does not change them. With <c>dryRun=true</c> nothing is written and the answer lists the
+    ///     blocking mirrors in <c>trackedMirrors</c>. Refusals answer problem details with a <c>code</c>
     ///     (<see cref="TenantMoveProblemCodes" />), the <c>message</c> and the <c>step</c>; nothing is changed.
     /// </remarks>
     /// <param name="childTenantId">The tenant to move</param>
@@ -912,13 +917,38 @@ public class TenantsController : ControllerBase
                     $"'{plan.NewParentTenantId}' instead. Nothing was changed.");
             }
 
+            // A former ancestor that still tracks client mirrors in the moved tenants would keep its
+            // access (identity's reconciliation has no subtree check), so the move is refused before any write. Unreadable
+            // tracking rows refuse it too (fail-closed).
+            var ckCacheService = HttpContext.RequestServices?.GetService<ICkCacheService>();
+            IReadOnlyList<TenantMoveTrackedMirrorDto> trackedMirrors;
+            try
+            {
+                trackedMirrors = await TenantMoveReport.FindTrackedMirrorsAsync(_octoService.SystemContext,
+                    ckCacheService, plan.FormerAncestors, plan.MovedTenantIds);
+            }
+            catch (TenantMoveMirrorCheckException e)
+            {
+                _logger.LogError(e, "Move of tenant '{TenantId}' under '{NewParentTenantId}' refused: the client mirrors " +
+                                    "tracked by former ancestor '{AncestorTenantId}' could not be read",
+                    plan.TenantId, plan.NewParentTenantId, e.TenantId);
+                return TenantMoveReport.CreateProblemResult(TenantMoveErrorCodes.Failed, TenantMoveSteps.Check,
+                    $"The client mirrors that former ancestor '{e.TenantId}' tracks could not be read, so the move of " +
+                    $"tenant '{plan.TenantId}' is refused until they can be checked. Nothing was changed.");
+            }
+
+            if (trackedMirrors.Count > 0 && !dryRun)
+            {
+                return TenantMoveReport.CreateMirroredClientsRefusal(plan, trackedMirrors);
+            }
+
             if (!dryRun)
             {
                 plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: false);
             }
 
-            var ckCacheService = HttpContext.RequestServices?.GetService<ICkCacheService>();
-            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, ckCacheService, plan, _logger));
+            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, ckCacheService, plan,
+                trackedMirrors, _logger));
         }
         catch (TenantMoveException e)
         {
