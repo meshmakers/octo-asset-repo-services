@@ -542,6 +542,11 @@ public static class RuntimeEngineBuilderExtensions
         builder.Services.AddTransient<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintValidation.IBlueprintDraftValidationService, Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintValidation.BlueprintDraftValidationService>();
         // AB#6871: the tenant upgrade guard of blueprint apply and update (the engine's BlueprintService asks it).
         builder.Services.AddTransient<IBlueprintCkUpgradeGuard, BlueprintCkUpgradeGuard>();
+        // AB#6550: only a UserManagement caller of the tenant may install a pipeline role grant for all adapters
+        // (the engine's BlueprintService asks every registered seed guard before it writes anything).
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddTransient<IBlueprintGrantAdapterLookup, BlueprintGrantAdapterLookup>();
+        builder.Services.AddTransient<IBlueprintSeedGuard, BlueprintPipelineRoleGrantSeedGuard>();
         builder.Services.AddTransient<ITenantObservabilityOptIn, TenantObservabilityOptIn>();
         builder.Services.AddHostedService<CkModelObservabilitySweepService>();
     }

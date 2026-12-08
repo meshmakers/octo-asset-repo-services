@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **AB#6550** (security) - a blueprint seed with a pipeline role grant for all adapters
+  (`System.Communication/PipelineRoleGrant`, scope `AllAdapters`) is installed, re-applied or updated only by a caller
+  of the target tenant that holds `UserManagement`; without such a caller (background apply, tenant create by a parent
+  administrator) the operation fails with engine message 57 and writes nothing. New
+  `Services/BlueprintPipelineRoleGrantSeedGuard` (the engine's `IBlueprintSeedGuard`). A grant that sets one of its
+  attributes twice (e.g. two `GrantScope` ids) is refused for every caller (`DuplicateGrantAttribute`); type and
+  attribute ids are read with the engine's `BlueprintSeedElementIds`, like the controller's seed comparison. Needs the
+  engine of AB#6550 (merge order: engine, then this). Docs: `docs/blueprint-seed-guard.md`.
+  Every grant, for every caller, names only roles its own seed declares and never a platform role (the engine's shared
+  `BlueprintPlatformRoleNames`, also used by the communication controller): `PlatformRole`, `ForeignRole`,
+  `AmbiguousRole`, `EmptyRoleName` refuse the install with an error naming the role. An adapter reference of a
+  `ListedAdapters` grant that matches no adapter of the tenant is a warning of the install and update result
+  (`UnmatchedAdapterReference`, engine message 58; new `Services/BlueprintGrantAdapterLookup`).
+
 - **AB#10592** (security) — REST ImportRt passes the token's client id with the job
   (`ImportRtCommandRequest.InitiatedByClientId`), so the bot's write-guard lines name the client, never the `sub`. The
   client id rule (`client_id` claim only, one value, allow-list, at most 128 characters) moved to the engine
