@@ -8,6 +8,7 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
+using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
@@ -855,6 +856,118 @@ public class TenantsController : ControllerBase
         }
         catch (Exception ex)
         {
+            return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
+        }
+    }
+
+    // POST: {tenantId}/v1/tenants/move?childTenantId=abc&newParentTenantId=def&dryRun=false
+    /// <summary>
+    ///     Moves a tenant under another parent tenant, keeping all its data
+    /// </summary>
+    /// <remarks>
+    ///     The calling tenant (the route's) must administer both the tenant's current parent and the new parent: each is
+    ///     the calling tenant itself or one of its registered children; the system tenant administers every tenant. The
+    ///     platform registry row of the tenant, the old parent's child row and the new parent's child row change in one
+    ///     transaction; the tenant's database, capabilities, adapters and clients are not touched (no 409 while
+    ///     capabilities are enabled). The move is refused (<c>409</c>,
+    ///     <see cref="TenantMoveProblemCodes.MirroredClientsTracked" />) while a tenant that is an ancestor before the
+    ///     move and not after it tracks client mirrors in the moved tenants; the problem details name every mirror
+    ///     (<c>mirrors</c>), the admin unprovisions them in that tenant first. When those tracking rows cannot be read the
+    ///     move is refused as well (<c>500</c>, <see cref="TenantMoveProblemCodes.Failed" />). The answer lists the
+    ///     identity providers and mirrored clients of the moved tenants that name a former ancestor, with the effect per
+    ///     item; the move does not change them. With <c>dryRun=true</c> nothing is written and the answer lists the
+    ///     blocking mirrors in <c>trackedMirrors</c>. Refusals answer problem details with a <c>code</c>
+    ///     (<see cref="TenantMoveProblemCodes" />), the <c>message</c> and the <c>step</c>; nothing is changed.
+    /// </remarks>
+    /// <param name="childTenantId">The tenant to move</param>
+    /// <param name="newParentTenantId">The new parent (the system tenant id makes it top-level)</param>
+    /// <param name="dryRun">When true, returns the plan without writing</param>
+    [HttpPost("move")]
+    [Authorize(AssetRepositoryServiceConstants.TenantAdministrationPolicy)]
+    [ProducesResponseType(typeof(TenantMoveResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Move([Required] string childTenantId, [Required] string newParentTenantId,
+        bool dryRun = false)
+    {
+        var tenantContext = await GetTenantContextAsync();
+        if (tenantContext == null)
+        {
+            return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+        }
+
+        try
+        {
+            // Every check of the engine runs first (reach of the calling tenant included), so the scratch check below
+            // reveals nothing about a tenant the caller does not administer.
+            var plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: true);
+
+            // The scratch record is honoured only while it names the tenant's actual parent; a move would
+            // orphan the creator's TenantOwners grant.
+            var scratchMarker = await _scratchTenantMarkerStore.GetAsync(plan.TenantId);
+            if (scratchMarker != null && string.Equals(scratchMarker.ParentTenantId.Trim(), plan.OldParentTenantId,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return TenantMoveReport.CreateProblemResult(TenantMoveErrorCodes.ScratchTenant, TenantMoveSteps.Check,
+                    $"Tenant '{plan.TenantId}' is a scratch tenant of '{plan.OldParentTenantId}'; moving it would orphan " +
+                    "the TenantOwners grant of the client that created it. Delete it and create a new tenant under " +
+                    $"'{plan.NewParentTenantId}' instead. Nothing was changed.");
+            }
+
+            // A former ancestor that still tracks client mirrors in the moved tenants would keep its
+            // access (identity's reconciliation has no subtree check), so the move is refused before any write. Unreadable
+            // tracking rows refuse it too (fail-closed).
+            var ckCacheService = HttpContext.RequestServices?.GetService<ICkCacheService>();
+            IReadOnlyList<TenantMoveTrackedMirrorDto> trackedMirrors;
+            try
+            {
+                trackedMirrors = await TenantMoveReport.FindTrackedMirrorsAsync(_octoService.SystemContext,
+                    ckCacheService, plan.FormerAncestors, plan.MovedTenantIds);
+            }
+            catch (TenantMoveMirrorCheckException e)
+            {
+                _logger.LogError(e, "Move of tenant '{TenantId}' under '{NewParentTenantId}' refused: the client mirrors " +
+                                    "tracked by former ancestor '{AncestorTenantId}' could not be read",
+                    plan.TenantId, plan.NewParentTenantId, e.TenantId);
+                return TenantMoveReport.CreateProblemResult(TenantMoveErrorCodes.Failed, TenantMoveSteps.Check,
+                    $"The client mirrors that former ancestor '{e.TenantId}' tracks could not be read, so the move of " +
+                    $"tenant '{plan.TenantId}' is refused until they can be checked. Nothing was changed.");
+            }
+
+            if (trackedMirrors.Count > 0 && !dryRun)
+            {
+                return TenantMoveReport.CreateMirroredClientsRefusal(plan, trackedMirrors);
+            }
+
+            if (!dryRun)
+            {
+                plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: false);
+            }
+
+            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, ckCacheService, plan,
+                trackedMirrors, _logger));
+        }
+        catch (TenantMoveException e)
+        {
+            if (TenantMoveReport.StatusOf(e.Code) >= StatusCodes.Status500InternalServerError)
+            {
+                _logger.LogError(e, "Move of tenant '{TenantId}' under '{NewParentTenantId}' failed ({Code}, step {Step})",
+                    childTenantId, newParentTenantId, e.Code, e.Step);
+            }
+
+            return TenantMoveReport.CreateProblemResult(e.Code, e.Step, e.Message);
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequest(new OperationFailedErrorDto(e.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Move of tenant '{TenantId}' under '{NewParentTenantId}' failed unexpectedly",
+                childTenantId, newParentTenantId);
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
     }

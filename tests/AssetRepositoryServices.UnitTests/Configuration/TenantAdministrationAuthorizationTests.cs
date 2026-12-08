@@ -28,6 +28,7 @@ public class TenantAdministrationAuthorizationTests
         nameof(TenantsController.Post),
         nameof(TenantsController.Attach),
         nameof(TenantsController.Detach),
+        nameof(TenantsController.Move),
         nameof(TenantsController.Clear),
         nameof(TenantsController.Delete),
         nameof(TenantsController.ReRunSetup),
