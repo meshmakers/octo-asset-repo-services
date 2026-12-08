@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **AB#3826** - an association field such as `children(ckTypeIds: [A, B])` that names several types now returns the
+  children of every requested type (base types still expand to their derived types). Before, when the types had no
+  common base type, only the type the association group lists first was searched and the others were silently
+  dropped. The query options are checked against every requested concrete type.
 - **AB#9631** - `POST {tenantId}/v1/tenants/move?childTenantId=&newParentTenantId=&dryRun=` moves a tenant under another
   parent tenant, keeping all its data (TenantAdministrationPolicy; the calling tenant must administer both the current
   and the new parent). Works while capabilities are enabled (no 409 as with detach). The answer

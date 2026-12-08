@@ -1,0 +1,32 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+types:
+# Parent of two unrelated child types. Both child types point their ParentChild association at the host,
+# so the host's inbound "children" navigation is one group with two origin types that share no base type
+# below Entity. Used to test children(ckTypeIds: [...]) with several unrelated types.
+- typeId: MultiChildHost
+  derivedFromCkTypeId: ${System}/Entity
+  attributes:
+    - id: ${System}/Name
+      name: Name
+
+- typeId: MultiChildAlpha
+  derivedFromCkTypeId: ${System}/Entity
+  attributes:
+    - id: ${System}/Name
+      name: Name
+  associations:
+    - id: ${System}/ParentChild
+      targetCkTypeId: ${this}/MultiChildHost
+
+# Concrete type derived from MultiChildAlpha: a request for the base type must include it.
+- typeId: MultiChildAlphaSpecial
+  derivedFromCkTypeId: ${this}/MultiChildAlpha
+
+- typeId: MultiChildBeta
+  derivedFromCkTypeId: ${System}/Entity
+  attributes:
+    - id: ${System}/Name
+      name: Name
+  associations:
+    - id: ${System}/ParentChild
+      targetCkTypeId: ${this}/MultiChildHost

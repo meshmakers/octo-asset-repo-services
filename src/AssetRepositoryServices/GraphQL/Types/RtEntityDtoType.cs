@@ -313,6 +313,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             // Determine target CK type - use filter if provided, otherwise use the base type
             // to query for all derived types
             RtCkId<CkTypeId>? targetCkId = null;
+            // Concrete target types of a request that names several types (null otherwise).
+            IReadOnlyList<RtCkId<CkTypeId>>? targetCkIds = null;
             if (requestedTypeIds.Count > 0)
             {
                 // Validate all requested types
@@ -349,16 +351,16 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                 }
 
                 // If single type, use it directly (repository will query all derived types)
-                // If multiple types, expand each to concrete types and filter (if needed)
+                // If multiple types, expand each to concrete types and hand the whole list to the repository
                 if (requestedTypeIds.Count == 1)
                 {
                     targetCkId = new RtCkId<CkTypeId>(requestedTypeIds[0]);
                 }
                 else
                 {
-                    // For multiple types, we need to:
-                    // 1. Use the query base type to get all potential targets
-                    // 2. Add a field filter to restrict to only the requested types (if not all allowed)
+                    // The query base type is only the first target of the association group, so it can miss other
+                    // requested types (they need not derive from it). The repository therefore gets the concrete
+                    // types and looks up all of them, instead of one base type plus a filter applied afterwards.
                     targetCkId = queryBaseType;
 
                     // Expand each requested type to its concrete derived types
@@ -386,13 +388,12 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                         }
                     }
 
-                    // Only add filter if the requested types are a subset of allowed types
-                    // If all allowed types are covered, no filter is needed
-                    if (concreteTypeIds.Count > 0 && concreteTypeIds.Count < allowedTypes.Count)
+                    if (concreteTypeIds.Count > 0)
                     {
-                        // Use the RtCkId objects directly for the filter - the repository will serialize correctly
-                        var ckTypeIdValues = concreteTypeIds.ToArray();
-                        queryOptions = queryOptions.FieldFilter("ckTypeId", FieldFilterOperator.In, ckTypeIdValues);
+                        // Stable order: the list is part of the batch key below.
+                        targetCkIds = concreteTypeIds
+                            .OrderBy(t => t.SemanticVersionedFullName, StringComparer.Ordinal)
+                            .ToList();
                     }
                 }
             }
@@ -415,8 +416,20 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             var queryTargetCkId = targetCkId ?? queryBaseType;
 
             // CK v2 (review H1): the repository does not know Hidden - guard before the options reach it.
-            AccessQueryGuard.EnsureQueryOptionsAllowed(ckCacheService, graphQlUserContext.TenantId, queryTargetCkId,
-                queryOptions);
+            if (targetCkIds != null)
+            {
+                // Every requested concrete type is checked, not only the first target of the association group.
+                foreach (var concreteTargetCkId in targetCkIds)
+                {
+                    AccessQueryGuard.EnsureQueryOptionsAllowed(ckCacheService, graphQlUserContext.TenantId,
+                        concreteTargetCkId, queryOptions);
+                }
+            }
+            else
+            {
+                AccessQueryGuard.EnsureQueryOptionsAllowed(ckCacheService, graphQlUserContext.TenantId,
+                    queryTargetCkId, queryOptions);
+            }
 
             // Get DataLoader context
             var dataLoaderAccessor = ctx.RequestServices?.GetRequiredService<IDataLoaderContextAccessor>();
@@ -429,23 +442,36 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             // This ensures different filter combinations use separate batch loaders
             // totalCount alone asks for the count-only form (take 0), which loads no target.
             var take = ctx.GetAssociationTake();
-            var cacheKey = $"Assoc_{originCkId}_{queryTargetCkId}_{roleId}_{graphDirection}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
+            var targetKey = targetCkIds != null ? string.Join(",", targetCkIds) : queryTargetCkId.ToString();
+            var cacheKey = $"Assoc_{originCkId}_{targetKey}_{roleId}_{graphDirection}_{offset}_{take}_{QueryOptionsBatchKey.Create(queryOptions)}_{string.Join(",", keysList?.Select(k => k.ToString()) ?? [])}";
 
             // Use DataLoader to batch association queries for multiple entities
             var loader = dataLoaderAccessor.Context.GetOrAddBatchLoader<RtEntityId, IResultSet<RtEntity>>(
                 cacheKey,
                 async rtEntityIds =>
-                    await tenantRepository.GetRtAssociationTargetsAsync(
-                        sessionAccessor.Session,
-                        rtEntityIds.Select(x => x.RtId),
-                        originCkId,
-                        roleId,
-                        queryTargetCkId,
-                        graphDirection,
-                        keysList,
-                        queryOptions,
-                        offset,
-                        take));
+                    targetCkIds != null
+                        ? await tenantRepository.GetRtAssociationTargetsAsync(
+                            sessionAccessor.Session,
+                            rtEntityIds.Select(x => x.RtId),
+                            originCkId,
+                            roleId,
+                            targetCkIds,
+                            graphDirection,
+                            keysList,
+                            queryOptions,
+                            offset,
+                            take)
+                        : await tenantRepository.GetRtAssociationTargetsAsync(
+                            sessionAccessor.Session,
+                            rtEntityIds.Select(x => x.RtId),
+                            originCkId,
+                            roleId,
+                            queryTargetCkId,
+                            graphDirection,
+                            keysList,
+                            queryOptions,
+                            offset,
+                            take));
 
             var dataLoaderResult = loader.LoadAsync(ctx.Source.ToRtEntityId());
 
