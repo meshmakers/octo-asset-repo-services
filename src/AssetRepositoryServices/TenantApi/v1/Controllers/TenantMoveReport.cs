@@ -1,0 +1,184 @@
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
+
+/// <summary>
+///     AB#9631: the answer of a tenant move - the engine's plan or result, plus the identity providers and mirrored
+///     clients of the moved tenants that rely on a tenant which is no longer an ancestor afterwards. The move never
+///     changes them; the report says per item what happens to it, so nothing changes silently.
+/// </summary>
+internal static class TenantMoveReport
+{
+    /// <summary>CK type of the "Login via parent tenant" identity providers (identity service).</summary>
+    internal static readonly RtCkId<CkTypeId> OctoTenantIdentityProviderCkTypeId =
+        new("System.Identity/OctoTenantIdentityProvider");
+
+    /// <summary>CK type of the clients; a mirrored one carries the ancestor it was provisioned from.</summary>
+    internal static readonly RtCkId<CkTypeId> ClientCkTypeId = new("System.Identity/Client");
+
+    internal const string ProblemType = "https://schemas.meshmakers.cloud/errors/tenant-move";
+
+    /// <summary>Builds the answer: the plan, the affected links found in the moved tenants and a summary line.</summary>
+    public static async Task<TenantMoveResultDto> BuildAsync(ISystemContext systemContext, TenantMovePlan plan,
+        ILogger logger)
+    {
+        var result = new TenantMoveResultDto
+        {
+            DryRun = plan.DryRun,
+            Moved = plan.Moved,
+            TenantId = plan.TenantId,
+            OldParentTenantId = plan.OldParentTenantId,
+            NewParentTenantId = plan.NewParentTenantId,
+            RegistryChanges = plan.RegistryChanges.Select(c => new TenantMoveRegistryChangeDto
+            {
+                RegistryTenantId = c.RegistryTenantId, Change = c.Change, Description = c.Description
+            }).ToList(),
+            FormerAncestors = plan.FormerAncestors.ToList(),
+            MovedTenantIds = plan.MovedTenantIds.ToList()
+        };
+
+        if (plan.FormerAncestors.Count > 0)
+        {
+            var formerAncestors = new HashSet<string>(plan.FormerAncestors, StringComparer.OrdinalIgnoreCase);
+            foreach (var tenantId in plan.MovedTenantIds)
+            {
+                try
+                {
+                    result.AffectedLinks.AddRange(await FindAffectedLinksAsync(systemContext, tenantId,
+                        formerAncestors));
+                }
+                catch (Exception e)
+                {
+                    // Never silent: the tenant is named as unchecked, the move itself is not undone by a report.
+                    logger.LogWarning(e,
+                        "Could not read the identity providers and clients of tenant '{TenantId}' for the move report " +
+                        "of tenant '{MovedTenantId}'", tenantId, plan.TenantId);
+                    result.UncheckedTenantIds.Add(tenantId);
+                }
+            }
+        }
+
+        result.Summary = BuildSummary(result);
+        return result;
+    }
+
+    /// <summary>
+    ///     The OctoTenant identity providers whose parent and the mirrored clients whose provisioning ancestor is one of
+    ///     <paramref name="formerAncestors" />, in <paramref name="tenantId" />. Read with the admin repository; a tenant
+    ///     without the identity model has none.
+    /// </summary>
+    internal static async Task<IReadOnlyList<TenantMoveAffectedLinkDto>> FindAffectedLinksAsync(
+        ISystemContext systemContext, string tenantId, IReadOnlySet<string> formerAncestors)
+    {
+        var tenantContext = await systemContext.TryFindTenantContextAsync(tenantId)
+                            ?? throw new InvalidOperationException($"Tenant '{tenantId}' could not be resolved.");
+        var repository = tenantContext.GetTenantRepositoryAsAdmin();
+        using var session = await tenantContext.GetAdminSessionAsync();
+        var links = new List<TenantMoveAffectedLinkDto>();
+
+        var providers = await repository.GetRtEntitiesByTypeAsync(session, OctoTenantIdentityProviderCkTypeId,
+            RtEntityQueryOptions.Create());
+        foreach (var provider in providers.Items)
+        {
+            var parent = provider.GetAttributeValueOrDefault("ParentTenantId") as string;
+            if (string.IsNullOrWhiteSpace(parent) || !formerAncestors.Contains(parent.Trim()))
+            {
+                continue;
+            }
+
+            var enabled = provider.GetAttributeValueOrDefault("IsEnabled") as bool? ?? false;
+            links.Add(new TenantMoveAffectedLinkDto
+            {
+                TenantId = tenantId,
+                Type = TenantMoveAffectedLinkDto.OctoTenantIdentityProviderType,
+                Id = provider.RtId.ToString(),
+                Name = provider.GetAttributeValueOrDefault("Name") as string ?? string.Empty,
+                FormerAncestorTenantId = parent.Trim().ToLowerInvariant(),
+                Effect = DescribeProviderEffect(parent.Trim().ToLowerInvariant(), enabled)
+            });
+        }
+
+        var clients = await repository.GetRtEntitiesByTypeAsync(session, ClientCkTypeId, RtEntityQueryOptions.Create());
+        foreach (var client in clients.Items)
+        {
+            var source = client.GetAttributeValueOrDefault("ProvisionedByParentTenantId") as string;
+            if (string.IsNullOrWhiteSpace(source) || !formerAncestors.Contains(source.Trim()))
+            {
+                continue;
+            }
+
+            links.Add(new TenantMoveAffectedLinkDto
+            {
+                TenantId = tenantId,
+                Type = TenantMoveAffectedLinkDto.MirroredClientType,
+                Id = client.RtId.ToString(),
+                Name = client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty,
+                FormerAncestorTenantId = source.Trim().ToLowerInvariant(),
+                Effect = DescribeClientEffect(source.Trim().ToLowerInvariant(), tenantId)
+            });
+        }
+
+        return links;
+    }
+
+    internal static string DescribeProviderEffect(string formerAncestor, bool enabled) =>
+        (enabled ? string.Empty : "Disabled already. ") +
+        $"Not changed by the move. '{formerAncestor}' is no longer an ancestor: under CrossTenantAncestry=Enforce the " +
+        "identity service refuses this login and leaves it off the login page; under Warn it keeps working and every " +
+        "use is logged as 'would be denied'. Point it at a current ancestor or delete it.";
+
+    internal static string DescribeClientEffect(string formerAncestor, string tenantId) =>
+        $"Not changed by the move: it stays a client of '{tenantId}' with its roles and secrets and keeps working. " +
+        $"'{formerAncestor}' is no longer an ancestor; delete the client in '{tenantId}' if '{formerAncestor}' must " +
+        "lose this access.";
+
+    private static string BuildSummary(TenantMoveResultDto result)
+    {
+        var verb = result.DryRun ? "would move" : result.Moved ? "moved" : "did not move";
+        var summary = $"{verb} tenant '{result.TenantId}' from '{result.OldParentTenantId}' to " +
+                      $"'{result.NewParentTenantId}' ({result.MovedTenantIds.Count} tenant(s) with its descendants); " +
+                      $"{result.AffectedLinks.Count} identity link(s) rely on a former ancestor";
+        if (result.UncheckedTenantIds.Count > 0)
+        {
+            summary += $"; identity links of {result.UncheckedTenantIds.Count} tenant(s) could not be checked";
+        }
+
+        return summary + ".";
+    }
+
+    /// <summary>The HTTP status of a refused or failed move.</summary>
+    internal static int StatusOf(string code) => code switch
+    {
+        TenantMoveErrorCodes.SystemTenant or TenantMoveErrorCodes.TargetIsTenant => StatusCodes.Status400BadRequest,
+        TenantMoveErrorCodes.TenantManagementRequired => StatusCodes.Status403Forbidden,
+        TenantMoveErrorCodes.TenantNotFound or TenantMoveErrorCodes.NewParentNotFound => StatusCodes.Status404NotFound,
+        TenantMoveErrorCodes.Cycle or TenantMoveErrorCodes.AlreadyChild or TenantMoveErrorCodes.OwnedByAnotherInstance
+            or TenantMoveErrorCodes.ScratchTenant or TenantMoveErrorCodes.ConcurrentChange =>
+            StatusCodes.Status409Conflict,
+        _ => StatusCodes.Status500InternalServerError
+    };
+
+    /// <summary>The problem details answer (<c>application/problem+json</c>) with <c>code</c>, <c>message</c>, <c>step</c>.</summary>
+    internal static ObjectResult CreateProblemResult(string code, string step, string message)
+    {
+        var status = StatusOf(code);
+        var problem = new ProblemDetails
+        {
+            Type = ProblemType,
+            Title = code == TenantMoveErrorCodes.OutcomeUnknown
+                ? "The outcome of the tenant move is unknown"
+                : "The tenant was not moved",
+            Status = status,
+            Detail = message
+        };
+        problem.Extensions["code"] = code;
+        problem.Extensions["message"] = message;
+        problem.Extensions["step"] = step;
+        return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
+    }
+}

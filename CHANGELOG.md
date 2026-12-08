@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **AB#9631** - `POST {tenantId}/v1/tenants/move?childTenantId=&newParentTenantId=&dryRun=` moves a tenant under another
+  parent tenant, keeping all its data (TenantAdministrationPolicy; the calling tenant must administer both the current
+  and the new parent). Works while capabilities are enabled (no 409 as with detach). The answer
+  (`TenantMoveResultDto`) lists the registry changes, the former ancestors, the tenants that move with it and every
+  OctoTenant identity provider and mirrored client of the moved tenants that names a former ancestor, with its effect
+  (report only, nothing changed). Refusals answer problem details with `code`, `message` and `step`
+  (`TenantMoveProblemCodes`): 400, 403 `TenantManagementRequired` (also for a tenant that does not exist, no oracle),
+  404 (system tenant only), 409 (cycle, already child, other instance, scratch tenant of its parent, concurrent
+  change), 500 (failed step, outcome unknown). Needs engine-mongodb and octo-sdk of AB#9631 (merge order: those
+  first).
 - **AB#6550** (security) - a blueprint seed with a pipeline role grant for all adapters
   (`System.Communication/PipelineRoleGrant`, scope `AllAdapters`) is installed, re-applied or updated only by a caller
   of the target tenant that holds `UserManagement`; without such a caller (background apply, tenant create by a parent

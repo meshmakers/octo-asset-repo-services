@@ -859,6 +859,87 @@ public class TenantsController : ControllerBase
         }
     }
 
+    // POST: {tenantId}/v1/tenants/move?childTenantId=abc&newParentTenantId=def&dryRun=false
+    /// <summary>
+    ///     Moves a tenant under another parent tenant, keeping all its data (AB#9631)
+    /// </summary>
+    /// <remarks>
+    ///     The calling tenant (the route's) must administer both the tenant's current parent and the new parent: each is
+    ///     the calling tenant itself or one of its registered children; the system tenant administers every tenant. The
+    ///     platform registry row of the tenant, the old parent's child row and the new parent's child row change in one
+    ///     transaction; the tenant's database, capabilities, adapters and clients are not touched (no 409 while
+    ///     capabilities are enabled). The answer lists the identity providers and mirrored clients of the moved tenants
+    ///     that name a former ancestor, with the effect per item; the move does not change them. With
+    ///     <c>dryRun=true</c> nothing is written. Refusals answer problem details with a <c>code</c>
+    ///     (<see cref="TenantMoveProblemCodes" />), the <c>message</c> and the <c>step</c>; nothing is changed.
+    /// </remarks>
+    /// <param name="childTenantId">The tenant to move</param>
+    /// <param name="newParentTenantId">The new parent (the system tenant id makes it top-level)</param>
+    /// <param name="dryRun">When true, returns the plan without writing</param>
+    [HttpPost("move")]
+    [Authorize(AssetRepositoryServiceConstants.TenantAdministrationPolicy)]
+    [ProducesResponseType(typeof(TenantMoveResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Move([Required] string childTenantId, [Required] string newParentTenantId,
+        bool dryRun = false)
+    {
+        var tenantContext = await GetTenantContextAsync();
+        if (tenantContext == null)
+        {
+            return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+        }
+
+        try
+        {
+            // Every check of the engine runs first (reach of the calling tenant included), so the scratch check below
+            // reveals nothing about a tenant the caller does not administer.
+            var plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: true);
+
+            // AB#7192: the scratch record is honoured only while it names the tenant's actual parent; a move would
+            // orphan the creator's TenantOwners grant.
+            var scratchMarker = await _scratchTenantMarkerStore.GetAsync(plan.TenantId);
+            if (scratchMarker != null && string.Equals(scratchMarker.ParentTenantId.Trim(), plan.OldParentTenantId,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return TenantMoveReport.CreateProblemResult(TenantMoveErrorCodes.ScratchTenant, TenantMoveSteps.Check,
+                    $"Tenant '{plan.TenantId}' is a scratch tenant of '{plan.OldParentTenantId}'; moving it would orphan " +
+                    "the TenantOwners grant of the client that created it. Delete it and create a new tenant under " +
+                    $"'{plan.NewParentTenantId}' instead. Nothing was changed.");
+            }
+
+            if (!dryRun)
+            {
+                plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: false);
+            }
+
+            return Ok(await TenantMoveReport.BuildAsync(_octoService.SystemContext, plan, _logger));
+        }
+        catch (TenantMoveException e)
+        {
+            if (TenantMoveReport.StatusOf(e.Code) >= StatusCodes.Status500InternalServerError)
+            {
+                _logger.LogError(e, "Move of tenant '{TenantId}' under '{NewParentTenantId}' failed ({Code}, step {Step})",
+                    childTenantId, newParentTenantId, e.Code, e.Step);
+            }
+
+            return TenantMoveReport.CreateProblemResult(e.Code, e.Step, e.Message);
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequest(new OperationFailedErrorDto(e.Message));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Move of tenant '{TenantId}' under '{NewParentTenantId}' failed unexpectedly",
+                childTenantId, newParentTenantId);
+            return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
+        }
+    }
+
     // PUT: {tenantId}/v1/tenants/clear?childTenantId=abc
     /// <summary>
     ///     Clears the content of a child tenant
