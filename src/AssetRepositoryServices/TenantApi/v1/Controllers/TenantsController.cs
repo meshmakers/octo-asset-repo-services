@@ -861,7 +861,7 @@ public class TenantsController : ControllerBase
 
     // POST: {tenantId}/v1/tenants/move?childTenantId=abc&newParentTenantId=def&dryRun=false
     /// <summary>
-    ///     Moves a tenant under another parent tenant, keeping all its data (AB#9631)
+    ///     Moves a tenant under another parent tenant, keeping all its data
     /// </summary>
     /// <remarks>
     ///     The calling tenant (the route's) must administer both the tenant's current parent and the new parent: each is
@@ -899,7 +899,7 @@ public class TenantsController : ControllerBase
             // reveals nothing about a tenant the caller does not administer.
             var plan = await tenantContext.MoveChildTenantAsync(childTenantId, newParentTenantId, dryRun: true);
 
-            // AB#7192: the scratch record is honoured only while it names the tenant's actual parent; a move would
+            // The scratch record is honoured only while it names the tenant's actual parent; a move would
             // orphan the creator's TenantOwners grant.
             var scratchMarker = await _scratchTenantMarkerStore.GetAsync(plan.TenantId);
             if (scratchMarker != null && string.Equals(scratchMarker.ParentTenantId.Trim(), plan.OldParentTenantId,

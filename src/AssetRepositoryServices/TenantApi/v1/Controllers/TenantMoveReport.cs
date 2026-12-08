@@ -2,13 +2,15 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
 
 /// <summary>
-///     AB#9631: the answer of a tenant move - the engine's plan or result, plus the identity providers and mirrored
+///     The answer of a tenant move - the engine's plan or result, plus the identity providers and mirrored
 ///     clients of the moved tenants that rely on a tenant which is no longer an ancestor afterwards. The move never
 ///     changes them; the report says per item what happens to it, so nothing changes silently.
 /// </summary>
@@ -70,7 +72,7 @@ internal static class TenantMoveReport
     /// <summary>
     ///     The OctoTenant identity providers whose parent and the mirrored clients whose provisioning ancestor is one of
     ///     <paramref name="formerAncestors" />, in <paramref name="tenantId" />. Read with the admin repository; a tenant
-    ///     without the identity model has none.
+    ///     whose CK models do not know one of the two types has none of it (each type is read on its own).
     /// </summary>
     internal static async Task<IReadOnlyList<TenantMoveAffectedLinkDto>> FindAffectedLinksAsync(
         ISystemContext systemContext, string tenantId, IReadOnlySet<string> formerAncestors)
@@ -81,9 +83,8 @@ internal static class TenantMoveReport
         using var session = await tenantContext.GetAdminSessionAsync();
         var links = new List<TenantMoveAffectedLinkDto>();
 
-        var providers = await repository.GetRtEntitiesByTypeAsync(session, OctoTenantIdentityProviderCkTypeId,
-            RtEntityQueryOptions.Create());
-        foreach (var provider in providers.Items)
+        var providers = await ReadAllOfTypeAsync(repository, session, OctoTenantIdentityProviderCkTypeId);
+        foreach (var provider in providers)
         {
             var parent = provider.GetAttributeValueOrDefault("ParentTenantId") as string;
             if (string.IsNullOrWhiteSpace(parent) || !formerAncestors.Contains(parent.Trim()))
@@ -103,8 +104,8 @@ internal static class TenantMoveReport
             });
         }
 
-        var clients = await repository.GetRtEntitiesByTypeAsync(session, ClientCkTypeId, RtEntityQueryOptions.Create());
-        foreach (var client in clients.Items)
+        var clients = await ReadAllOfTypeAsync(repository, session, ClientCkTypeId);
+        foreach (var client in clients)
         {
             var source = client.GetAttributeValueOrDefault("ProvisionedByParentTenantId") as string;
             if (string.IsNullOrWhiteSpace(source) || !formerAncestors.Contains(source.Trim()))
@@ -124,6 +125,20 @@ internal static class TenantMoveReport
         }
 
         return links;
+    }
+
+    /// <summary>All entities of a CK type; none when the tenant's CK models do not know the type.</summary>
+    private static async Task<IEnumerable<RtEntity>> ReadAllOfTypeAsync(ITenantRepository repository,
+        IOctoSession session, RtCkId<CkTypeId> ckTypeId)
+    {
+        try
+        {
+            return (await repository.GetRtEntitiesByTypeAsync(session, ckTypeId, RtEntityQueryOptions.Create())).Items;
+        }
+        catch (CkCacheException)
+        {
+            return [];
+        }
     }
 
     internal static string DescribeProviderEffect(string formerAncestor, bool enabled) =>

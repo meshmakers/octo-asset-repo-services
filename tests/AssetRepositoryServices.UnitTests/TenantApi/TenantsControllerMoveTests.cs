@@ -23,7 +23,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.TenantApi;
 
 /// <summary>
-///     AB#9631: <c>POST {tenantId}/v1/tenants/move</c>. The engine checks everything first as a dry run (reach of the
+///     <c>POST {tenantId}/v1/tenants/move</c>. The engine checks everything first as a dry run (reach of the
 ///     calling tenant included), then the scratch rule, then the move; every refusal answers problem details with its
 ///     code, status and step and moves nothing; the answer lists the identity links of former ancestors per item.
 /// </summary>
@@ -110,7 +110,7 @@ public class TenantsControllerMoveTests
     [Fact]
     public async Task Move_WhileCapabilitiesAreEnabled_IsNotRefused()
     {
-        // Unlike detach (AB#4255) a move keeps the tenant registered, so its archives, adapters and pools stay owned.
+        // Unlike detach a move keeps the tenant registered, so its archives, adapters and pools stay owned.
         EngineAnswers();
         A.CallTo(() => _capabilityStateReader.GetEnabledCapabilitiesAsync(A<ITenantContext>._, A<string>._))
             .Returns([TenantCapability.StreamData, TenantCapability.Communication]);
