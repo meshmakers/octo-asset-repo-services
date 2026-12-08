@@ -101,6 +101,7 @@ public class RtEntityGenericUnknownAssociationRoleTests
 
         result.Errors.Should().BeNullOrEmpty();
         (await ReadFacilityNamesOwnedByAsync(customerRtId)).Should().Equal("Facility with navigation name");
+        (await FacilityExistsAsync("KnownRole_Create_Facility")).Should().BeTrue();
     }
 
     private static void AssertUnknownRoleError(ExecutionResult result, string unknownRoleName)
@@ -221,12 +222,15 @@ public class RtEntityGenericUnknownAssociationRoleTests
 
     private async Task<bool> FacilityExistsAsync(string wellKnownName)
     {
-        const string query = @"
-            query {
-                runtime {
-                    assetRepositoryIntegrationTestOperatingFacility(first: 1000) { items { rtWellKnownName } }
-                }
-            }";
+        var query = $@"
+            query {{
+                runtime {{
+                    assetRepositoryIntegrationTestOperatingFacility(
+                        fieldFilter: [{{ attributePath: ""rtWellKnownName"", operator: EQUALS, comparisonValue: ""{wellKnownName}"" }}]) {{
+                        items {{ rtWellKnownName }}
+                    }}
+                }}
+            }}";
         var result = await _fixture.ExecuteGraphQlAsync(query, "{}");
         result.Errors.Should().BeNullOrEmpty();
         var answer = JObject.Parse(_fixture.SerializeGraphQl(result));
