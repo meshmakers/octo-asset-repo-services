@@ -124,7 +124,8 @@ internal static class TenantMoveReport
                 Id = client.RtId.ToString(),
                 Name = client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty,
                 FormerAncestorTenantId = source.Trim().ToLowerInvariant(),
-                Effect = DescribeClientEffect(source.Trim().ToLowerInvariant(), tenantId)
+                Effect = DescribeClientEffect(source.Trim().ToLowerInvariant(), tenantId,
+                    client.GetAttributeValueOrDefault("ClientId") as string ?? string.Empty)
             });
         }
 
@@ -155,10 +156,20 @@ internal static class TenantMoveReport
         "identity service refuses this login and leaves it off the login page; under Warn it keeps working and every " +
         "use is logged as 'would be denied'. Point it at a current ancestor or delete it.";
 
-    internal static string DescribeClientEffect(string formerAncestor, string tenantId) =>
-        $"Not changed by the move: it stays a client of '{tenantId}' with its roles and secrets and keeps working. " +
-        $"'{formerAncestor}' is no longer an ancestor; delete the client in '{tenantId}' if '{formerAncestor}' must " +
-        "lose this access.";
+    /// <remarks>
+    ///     The identity service's mirror reconciliation works from the tracking rows the provisioning ancestor keeps and
+    ///     has no subtree check: it keeps syncing the mirror after the move and re-creates it when it is deleted in the
+    ///     child, while removing a mirror (unprovision) is refused outside the ancestor's subtree. Deleting the original
+    ///     client in the ancestor removes its mirrors through the same reconciliation.
+    /// </remarks>
+    internal static string DescribeClientEffect(string formerAncestor, string tenantId, string clientId) =>
+        $"Not changed by the move, and '{formerAncestor}' keeps this access: the client keeps working in '{tenantId}' " +
+        $"with its roles and secrets, '{formerAncestor}' still tracks it as its mirror, and the identity service's " +
+        $"mirror reconciliation re-creates it from '{formerAncestor}' if it is deleted in '{tenantId}'. After the move " +
+        $"'{formerAncestor}' can no longer unprovision it. To end the access, unprovision it before the move in a " +
+        $"context of '{formerAncestor}' (UnprovisionClientFromTenant -id {clientId} -ctid {tenantId}); after the move " +
+        $"only deleting client '{clientId}' in '{formerAncestor}' (which removes all its mirrors) or moving the tenant " +
+        "back and unprovisioning ends it.";
 
     private static string BuildSummary(TenantMoveResultDto result)
     {

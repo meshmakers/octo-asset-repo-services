@@ -226,7 +226,8 @@ public class TenantsControllerMoveTests
         var client = dto.AffectedLinks.Single(l => l.Type == TenantMoveAffectedLinkDto.MirroredClientType);
         client.Name.Should().Be("o1-app");
         client.FormerAncestorTenantId.Should().Be("o1");
-        client.Effect.Should().Contain("keeps working");
+        client.Effect.Should().Contain("keeps this access").And.Contain("re-creates it")
+            .And.Contain("UnprovisionClientFromTenant -id o1-app -ctid t1");
         dto.UncheckedTenantIds.Should().BeEmpty();
         dto.Summary.Should().Contain("2 identity link(s)");
     }
