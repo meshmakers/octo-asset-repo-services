@@ -543,3 +543,45 @@ entities:
       - roleId: System/ParentChild
         targetRtId: 67000004dddd4444eeee0004
         targetCkTypeId: AssetRepositoryIntegrationTest/Truck
+
+
+  # === MULTI-CHILD HOST (children(ckTypeIds: [...]) over unrelated child types) ===
+  - rtId: 67000006ffff6666aaaa0001
+    ckTypeId: AssetRepositoryIntegrationTest/MultiChildHost
+    rtWellKnownName: "MultiChildHost01"
+    attributes:
+      - id: System/Name
+        value: Multi child host
+
+  - rtId: 67000006ffff6666aaaa0002
+    ckTypeId: AssetRepositoryIntegrationTest/MultiChildAlpha
+    rtWellKnownName: "MultiChildAlpha01"
+    attributes:
+      - id: System/Name
+        value: Alpha child
+    associations:
+      - roleId: System/ParentChild
+        targetRtId: 67000006ffff6666aaaa0001
+        targetCkTypeId: AssetRepositoryIntegrationTest/MultiChildHost
+
+  - rtId: 67000006ffff6666aaaa0003
+    ckTypeId: AssetRepositoryIntegrationTest/MultiChildAlphaSpecial
+    rtWellKnownName: "MultiChildAlphaSpecial01"
+    attributes:
+      - id: System/Name
+        value: Special alpha child
+    associations:
+      - roleId: System/ParentChild
+        targetRtId: 67000006ffff6666aaaa0001
+        targetCkTypeId: AssetRepositoryIntegrationTest/MultiChildHost
+
+  - rtId: 67000006ffff6666aaaa0004
+    ckTypeId: AssetRepositoryIntegrationTest/MultiChildBeta
+    rtWellKnownName: "MultiChildBeta01"
+    attributes:
+      - id: System/Name
+        value: Beta child
+    associations:
+      - roleId: System/ParentChild
+        targetRtId: 67000006ffff6666aaaa0001
+        targetCkTypeId: AssetRepositoryIntegrationTest/MultiChildHost
