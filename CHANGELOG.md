@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **AB#10746** - docs: `docs/runtime-query-guard.md` §Configuration names the octo-mesh chart values
+  `services.assetRepository.runtimeQueryGuard.mode` / `.maxPageSize` that set the guard on a cluster. No code change.
 - **AB#3826** - an association field such as `children(ckTypeIds: [A, B])` that names several types now returns the
   children of every requested type (base types still expand to their derived types). Before, when the types had no
   common base type, only the type the association group lists first was searched and the others were silently
