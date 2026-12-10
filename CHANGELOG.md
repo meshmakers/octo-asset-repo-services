@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **AB#10767** - dependencies: `Microsoft.Bcl.Cryptography` is pinned to 10.0.16 (GHSA-jhxf-6qff-p2jg); version 10.0.2
+  came in transitively through `Microsoft.IdentityModel.Tokens` and failed the restore audit (NU1903). No code change.
 - **AB#10746** - docs: `docs/runtime-query-guard.md` §Configuration names the octo-mesh chart values
   `services.assetRepository.runtimeQueryGuard.mode` / `.maxPageSize` that set the guard on a cluster. No code change.
 - **AB#3826** - an association field such as `children(ckTypeIds: [A, B])` that names several types now returns the
