@@ -176,11 +176,11 @@ Section `RuntimeQueryGuard` (`RuntimeQueryGuardOptions`), environment variables 
 
 The options are read per query (`IOptionsMonitor`).
 
-On a cluster the octo-mesh Helm chart (octo-helm-core `src/octo-mesh`, AB#10746) sets both keys from the values
+On a cluster the octo-mesh Helm chart (octo-helm-core `src/octo-mesh`) sets both keys from the values
 `services.assetRepository.runtimeQueryGuard.mode` and `services.assetRepository.runtimeQueryGuard.maxPageSize` (defaults
-`Warn` and `1000`, rendered on the asset repository only). The chart is stricter than the service: it fails the render
-for a mode other than exactly `Off`, `Warn` or `Enforce` and for a `maxPageSize` that is not a whole number from 1 to
-2147483647, instead of letting the service fall back to its default. A cluster is switched in
+`Warn` and `1000`, rendered on the asset repository only). The chart fails the render for a mode other than exactly
+`Off`, `Warn` or `Enforce` and for a `maxPageSize` that is not a whole number from 1 to 2147483647; for a `maxPageSize`
+below 1 that is stricter than the service, which falls back to 1000. A cluster is switched in
 `octo-mesh-deployment/clusters/<cluster>/values-octo-mesh.yaml` and rolled out with the octo-mesh CD; the switch and its
 rollback are described in the README of octo-helm-core, section "Unbounded runtime query guard".
 
