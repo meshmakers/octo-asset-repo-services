@@ -54,7 +54,10 @@ setup — the cheapest way to recover a half-provisioned tenant without restarti
 
 ### 6. Dynamic Type System
 GraphQL types are generated dynamically based on Construction Kit models:
-- **RtEntityMutationGeneric** - Generic mutations for runtime entities (create, update, delete)
+- **RtEntityMutationGeneric** - Generic mutations for runtime entities (create, update, delete). An entry of
+  `associations` names its role by the navigation name of the association role on the entity's type (`ownedBy` or
+  `OwnedBy`, never the role id); any other `roleName` fails the mutation with `ASSET1004`, naming the role and the
+  navigation names the type offers, and nothing is written.
 - **RtEntityGenericAssociation** - Dynamic association/relationship types
 - **DynamicConnectionType** - Relay-style pagination connections
 - **DynamicEdgeType** - Relay-style edges

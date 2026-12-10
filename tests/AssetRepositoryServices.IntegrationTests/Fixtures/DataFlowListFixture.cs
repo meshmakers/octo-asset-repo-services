@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using Meshmakers.Octo.Runtime.Contracts.Exchange;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
 
@@ -36,6 +38,16 @@ public sealed class DataFlowListFixture : CommunicationWriteGuardFixture
     ///     Executions of pipeline <paramref name="index" />: most have a few, every 50th has more than a page of 20.
     /// </summary>
     private static int ExecutionCountOf(int index) => index % 50 == 0 ? MaxExecutionsPerPipeline : index % 7 + 1;
+
+    /// <summary>
+    ///     The tests count the MongoDB commands of a request. The explain probe of a slow command runs inside that request
+    ///     and only once per query shape, so on a loaded machine it would add a command to whichever request first runs
+    ///     slower than the slow query threshold.
+    /// </summary>
+    public DataFlowListFixture()
+    {
+        Services.PostConfigure<OctoSystemConfiguration>(configuration => configuration.SlowQueryExplainEnabled = false);
+    }
 
     protected override async Task InitializeServicesAsync()
     {

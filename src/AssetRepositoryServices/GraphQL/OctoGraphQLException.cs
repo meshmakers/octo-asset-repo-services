@@ -85,6 +85,19 @@ public class OctoGraphQLException : Exception
             $"but got a value of type '{valueTypeName}'.");
     }
 
+    /// <summary>
+    ///     An association of a generic mutation names a role that is not a navigation name of the entity's CK type.
+    /// </summary>
+    public static Exception UnknownAssociationRole(string roleName, string ckTypeId,
+        IReadOnlyCollection<string> navigationNames)
+    {
+        var expectedNames = navigationNames.Count == 0
+            ? "The type has no associations."
+            : $"Use the navigation name of an association role of this type: {string.Join(", ", navigationNames)}.";
+        return new OctoGraphQLException(
+            $"Association role '{roleName}' is not a navigation name of CK type '{ckTypeId}'. {expectedNames}");
+    }
+
     public static Exception SchemaCreationFailed(string tenantId, Exception exception)
     {
         return new OctoGraphQLException($"Schema creation failed for tenant {tenantId}.", exception);

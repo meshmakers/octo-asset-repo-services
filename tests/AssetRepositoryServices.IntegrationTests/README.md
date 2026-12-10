@@ -58,6 +58,11 @@ own category. Today:
 `StatementBudget` and stays in the local suite: its statement runs for many times the budget and the test allows 5 s
 over the budget for the timeout to end it, so load is unlikely to change its result.
 
+The collection of both statement budget tests (`StreamDataStatementBudgetCollection`) runs without parallelization,
+after the other collections, so a run of every test does not put the recompute under the load of the rest of the suite.
+The tests that count MongoDB commands per request (`DataFlowListFixture`) switch off the explain probe of slow commands,
+which would otherwise add a command to a request that happened to run slowly.
+
 ```bash
 # local full suite (pre-commit check, recorded verification)
 dotnet test Octo.AssetRepServices.sln -c DebugL --filter "Category!=LoadSensitive"
