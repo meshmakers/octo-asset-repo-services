@@ -236,11 +236,14 @@ public class CkModelDraftValidatorTests
     [Theory]
     [InlineData("ckModel.yaml")]
     [InlineData("types/room.yaml")]
+    [InlineData("types/room.yml")]
     [InlineData("records/reading.yaml")]
+    [InlineData("records/reading.yml")]
     [InlineData("enums/roomKind.yaml")]
     [InlineData("attributes/temperature.yaml")]
     [InlineData("associations/roles.yaml")]
     [InlineData("interfaces/sensor.yaml")]
+    [InlineData("interfaces/sensor.yml")]
     [InlineData("migrations/migration-meta.yaml")]
     [InlineData("migrations/scripts/1.0-to-2.0.yml")]
     [InlineData("ck-system.sdk.yaml")]
@@ -255,8 +258,8 @@ public class CkModelDraftValidatorTests
     }
 
     [Theory]
-    [InlineData("types/room.yml", "rename it to 'types/room.yaml'")]
     [InlineData("types/room.YAML", "rename it to 'types/room.yaml'")]
+    [InlineData("types/room.YML", "rename it to 'types/room.yaml'")]
     [InlineData("types/sub/room.yaml", "move it to 'types/room.yaml'")]
     [InlineData("Types/room.yaml", "use 'types/'")]
     [InlineData("Migrations/migration-meta.yaml", "use 'migrations/'")]
@@ -264,7 +267,7 @@ public class CkModelDraftValidatorTests
     [InlineData("room.yaml", "files at the top of ConstructionKit/ are not read")]
     [InlineData("model.yml", "files at the top of ConstructionKit/ are not read")]
     // Only a compiled model at the TOP of the folder is exempt, never one inside a folder.
-    [InlineData("types/ck-room.yml", "rename it to 'types/ck-room.yaml'")]
+    [InlineData("types/ck-room.YML", "rename it to 'types/ck-room.yaml'")]
     [InlineData("types/sub/ck-room.yaml", "move it to 'types/ck-room.yaml'")]
     [InlineData("other/ck-room.yaml", "the folder 'other/' is not read")]
     public void UnreadReason_AFileTheCompilerSkips_SaysWhereItBelongs(string relative, string expected)
@@ -276,24 +279,24 @@ public class CkModelDraftValidatorTests
     public void FindUnreadYamlFiles_ListsOnlyYamlTheCompilerSkips_AndMarksFilesOutsideTheFolder()
     {
         using var zip = Zip(("ConstructionKit/ckModel.yaml", "m"), ("ConstructionKit/types/room.yaml", "t"),
-            ("ConstructionKit/types/sensor.yml", "t"), ("ConstructionKit/CHANGELOG.md", "c"),
+            ("ConstructionKit/types/sub/sensor.yml", "t"), ("ConstructionKit/CHANGELOG.md", "c"),
             ("ConstructionKit/ck-greenhouse.yaml", "compiled"), ("types/outside.yaml", "t"),
             ("__MACOSX/ConstructionKit/types/._room.yaml", "appledouble"));
 
         var unread = CkModelDraftValidator.FindUnreadYamlFiles(zip, "ConstructionKit/");
 
         unread.Should().HaveCount(2);
-        unread.Should().ContainSingle(f => f.File == "types/sensor.yml" && f.InsideRoot);
+        unread.Should().ContainSingle(f => f.File == "types/sub/sensor.yml" && f.InsideRoot);
         unread.Should().ContainSingle(f => f.File == "types/outside.yaml" && !f.InsideRoot);
     }
 
     [Fact]
     public async Task TryCompileSource_AModelWithoutElements_IsRefused_AndNamesTheMissingTypesAndTheSkippedFile()
     {
-        // The draft of the counted run: ckModel.yaml plus a type file the compiler skips (.yml) - it compiles to an
+        // The draft of the counted run: ckModel.yaml plus a type file the compiler skips (in a subfolder) - it compiles to an
         // empty model, which validate_ck_model passed and import_ck_model imported before this check.
         var validator = Validator(new CkCompiledModelRoot { ModelId = new CkModelId("Greenhouse", "1.0.0") });
-        var upload = ZipBytes(("ckModel.yaml", "m"), ("types/room.yml", "t"));
+        var upload = ZipBytes(("ckModel.yaml", "m"), ("types/sub/room.yaml", "t"));
 
         var result = await validator.TryCompileSourceAsync(upload, "draft.zip", "application/zip", CancellationToken.None);
 
@@ -302,11 +305,11 @@ public class CkModelDraftValidatorTests
         result.Findings.IsValid.Should().BeFalse();
         var fileNotRead = result.Findings.Errors.Should()
             .ContainSingle(e => e.MessageNumber == CkModelDraftValidator.FileNotReadNumber).Subject;
-        fileNotRead.File.Should().Be("types/room.yml");
-        fileNotRead.Message.Should().Contain("rename it to 'types/room.yaml'");
+        fileNotRead.File.Should().Be("types/sub/room.yaml");
+        fileNotRead.Message.Should().Contain("move it to 'types/room.yaml'");
         var empty = result.Findings.Errors.Should()
             .ContainSingle(e => e.MessageNumber == CkModelDraftValidator.DeclaresNoElementsNumber).Subject;
-        empty.Message.Should().Contain("Greenhouse-1.0.0").And.Contain("declares no type").And.Contain("types/room.yml");
+        empty.Message.Should().Contain("Greenhouse-1.0.0").And.Contain("declares no type").And.Contain("types/sub/room.yaml");
         empty.Parameters["modelId"].Should().Be("Greenhouse-1.0.0");
     }
 
