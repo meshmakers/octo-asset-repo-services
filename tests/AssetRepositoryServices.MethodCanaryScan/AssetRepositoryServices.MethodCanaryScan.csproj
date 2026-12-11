@@ -22,6 +22,8 @@
         <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
         <!-- The scan is a client of the running stack: it needs the method SDK (handler host) and the CK engine (to read the
              compiled scan model), not the service project. -->
+        <!-- GHSA-jhxf-6qff-p2jg: Microsoft.IdentityModel.Tokens brings Microsoft.Bcl.Cryptography 10.0.2 transitively -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
         <PackageReference Include="Meshmakers.Octo.Services.Infrastructure" Version="$(OctoCoreLibVersion)" />
         <PackageReference Include="Meshmakers.Octo.Services.Methods" Version="$(OctoCoreLibVersion)" />
         <PackageReference Include="Meshmakers.Octo.ConstructionKit.Engine" Version="$(OctoCoreLibVersion)" />
