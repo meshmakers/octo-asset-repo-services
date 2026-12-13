@@ -8,6 +8,7 @@ using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Audit;
 using Meshmakers.Octo.Services.Methods.Authorization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -78,7 +79,8 @@ public class ParentTenantAdministrationGatewayTests
                 : null;
     }
 
-    private ICkMethodGateway Gateway(ITenantHierarchyReader? hierarchy, ICkMethodAuthorizationDefinitionSource? source = null)
+    private ICkMethodGateway Gateway(ITenantHierarchyReader? hierarchy, ICkMethodAuthorizationDefinitionSource? source = null,
+        ILogger<CkMethodGateway>? logger = null)
     {
         var timeout = A.Fake<ICkMethodTimeoutResolver>();
         A.CallTo(() => timeout.GetDeadlineUtc(A<string>._, A<string>._, A<string>._))
@@ -86,8 +88,43 @@ public class ParentTenantAdministrationGatewayTests
         return new CkMethodGateway(
             new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions())),
             source ?? new Source(), timeout, _dispatcher, A.Fake<ICkMethodAuditRecorder>(),
-            NullLogger<CkMethodGateway>.Instance, tenantOptions: Options.Create(new TenantAuthorizationOptions()),
+            logger ?? NullLogger<CkMethodGateway>.Instance, tenantOptions: Options.Create(new TenantAuthorizationOptions()),
             hierarchyReader: hierarchy);
+    }
+
+    private const string GrantLine = "allowed by the parent-tenant administration rule";
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task GrantLine_IsWrittenOnlyForAnActualGrant(bool role, int expectedGrantLines)
+    {
+        // A parent user without the declared role passes the tenant rule but is refused by the role check: no "allowed"
+        // audit line may remain for that call. A real grant writes exactly one line at the gateway.
+        var logger = new ListLogger();
+        var response = await InvokeAsync(Gateway(new Hierarchy(), new KeyedSource(ParentKey()), logger),
+            Token(Parent, true, role), Child, KeyMethod);
+
+        Assert.Equal(role, response.Success);
+        Assert.Equal(expectedGrantLines, logger.Lines.Count(l => l.Contains(GrantLine, StringComparison.Ordinal)));
+    }
+
+    private sealed class ListLogger : ILogger<CkMethodGateway>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (Lines)
+            {
+                Lines.Add(formatter(state, exception));
+            }
+        }
     }
 
     private static ClaimsPrincipal Token(string tenant, bool user = true, bool role = true)
@@ -127,8 +164,9 @@ public class ParentTenantAdministrationGatewayTests
     {
         // because, call tenant, user token, role, method, expected reason
         { "method not on the closed list", Child, true, true, OtherMethod, CkMethodTokenReasons.TenantNotAllowed },
-        { "grandchild of an ordinary parent", Grandchild, true, true, Dump, CkMethodTokenReasons.TenantNotAllowed },
-        { "a tenant that is not the parent's child", "unrelated1", true, true, Dump, CkMethodTokenReasons.TenantNotAllowed },
+        // AB#10955: a refused user token on an opted-in method gets the answer of a missing right
+        { "grandchild of an ordinary parent", Grandchild, true, true, Dump, CkMethodAuthorizationErrors.ReasonNotAuthorized },
+        { "a tenant that is not the parent's child", "unrelated1", true, true, Dump, CkMethodAuthorizationErrors.ReasonNotAuthorized },
         { "service token of the parent", Child, false, true, Dump, CkMethodTokenReasons.TenantNotAllowed },
         { "without the role", Child, true, false, Dump, "not-authorized" }
     };
@@ -152,7 +190,7 @@ public class ParentTenantAdministrationGatewayTests
     {
         var response = await InvokeAsync(Gateway(new Hierarchy()), Token(Child), Parent);
 
-        Assert.Equal(CkMethodTokenReasons.TenantNotAllowed, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Equal(CkMethodAuthorizationErrors.ReasonNotAuthorized, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
         Assert.Empty(_dispatched);
     }
 
@@ -161,7 +199,7 @@ public class ParentTenantAdministrationGatewayTests
     {
         var response = await InvokeAsync(Gateway(null), Token(Parent), Child);
 
-        Assert.Equal(CkMethodTokenReasons.TenantNotAllowed, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Equal(CkMethodAuthorizationErrors.ReasonNotAuthorized, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
         Assert.Empty(_dispatched);
     }
 
@@ -188,8 +226,8 @@ public class ParentTenantAdministrationGatewayTests
     public static TheoryData<string, string, bool, bool, string> KeyRefused() => new()
     {
         // because, call tenant, user token, role, expected reason
-        { "abuse 3: a tenant that is not the parent's child", "unrelated1", true, true, CkMethodTokenReasons.TenantNotAllowed },
-        { "abuse 11: grandchild of an ordinary parent", Grandchild, true, true, CkMethodTokenReasons.TenantNotAllowed },
+        { "abuse 3: a tenant that is not the parent's child", "unrelated1", true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
+        { "abuse 11: grandchild of an ordinary parent", Grandchild, true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
         { "abuse 4: service token of the parent", Child, false, true, CkMethodTokenReasons.TenantNotAllowed },
         { "abuse 5: without the declared role", Child, true, false, "not-authorized" }
     };

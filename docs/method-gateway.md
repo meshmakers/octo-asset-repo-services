@@ -117,13 +117,17 @@ pieces:
   passes for a method that **opts in** - its CK v2 declaration `authorization.allowParentTenantAdministration: true`, or during the
   transition the closed list (`System.Bot/TenantRepository.Dump-1`, `Restore-1`, `ExportArchiveData-1`, `ImportArchiveData-1`) -
   when C is a registered child of P (one level; the system tenant reaches every tenant; cached, fail-closed). Reading the definition
-  first changes no answer: an unknown method does not opt in and gets the same refusal. Every other method, a sibling, a grandchild,
-  a child calling its parent, a deleted or unregistered child and every service token stay `METHOD_FORBIDDEN` /
-  `tenant-not-allowed`, nothing read or dispatched. Step 1 calls the evaluator with the call context
+  first changes no answer: an unknown method does not opt in and gets the same refusal. Every other method and every service token
+  stay `METHOD_FORBIDDEN` / `tenant-not-allowed`, nothing read or dispatched. On an **opted-in** method a user token of another
+  tenant that the rule refuses - a sibling, a grandchild of an ordinary parent, a child calling its parent, a deleted or unregistered
+  child, a failed hierarchy lookup - gets `METHOD_FORBIDDEN` / `not-authorized`, the answer of a home-tenant caller without the
+  right, so the response never tells whether the target is a child (AB#10955; the log keeps the verdict). Step 1 calls the evaluator with the call context
   (`CkMethodCallContext(tenant, method)`): on P's token only a declared role grants (`TenantManagement` for the bot methods, the REST
   policy `TenantJobManagementPolicy`); `allowSelf`, `anyTenantCaller` and the administrator default never do (`not-authorized`).
   `anyTenantCaller: true` admits any user of C with `octo_api` and the declared scopes, never a service token or P's user. The
   gateway's pre-check does not count the grant; the host that executes it does (`octo.tenant_auth.decisions`, `transport=method`).
+  The gateway writes the grant line of the rule ("allowed by the parent-tenant administration rule") only after step 1 allowed
+  the call: a parent call refused for a missing role or scope leaves its refusal line, never an "allowed" line.
   The bus host in bot-services re-checks the forwarded token with the same rule (`ValidateForRequestAsync`, definition from its own
   CK cache) including the tenant generation of P. Tests: `ParentTenantAdministrationGatewayTests` (closed list and keys, abuse cases).
 - **`runtime.operations`** (`CkMethodOperationReader`): a user token issued for another tenant than the route reads only on the

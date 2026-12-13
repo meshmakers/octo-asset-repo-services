@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using System.Diagnostics;
@@ -138,9 +139,11 @@ internal sealed class CkMethodGateway(
         // its CK definition (authorization.allowParentTenantAdministration) or, during the transition, the closed list, so
         // the definition is read from the call tenant's CK cache first. Reading it changes no answer: an unknown method
         // does not opt in, and the refusal of the tenant check is the same whether the method exists or not.
+        // No logger here: the grant line of the parent-tenant rule is written below, only once the scope and role checks
+        // of step 1 allowed the call, so a refused call never leaves an "allowed" audit line.
         var definition = definitionSource.Find(call.TenantId, call.CkTypeId, call.MethodId);
         var tenantCheck = await CkMethodCallerTenantCheck.CheckAsync(principal, call.TenantId, call.MethodId, definition,
-            tenantOptions?.Value ?? new TenantAuthorizationOptions(), hierarchyReader, logger, "gateway", null)
+            tenantOptions?.Value ?? new TenantAuthorizationOptions(), hierarchyReader, null, "gateway", null)
             .ConfigureAwait(false);
         if (tenantCheck.IsRefused)
         {
@@ -168,6 +171,17 @@ internal sealed class CkMethodGateway(
             return await RefuseAsync(call, invocationId, principal, started,
                 CkMethodResponse.Failed(invocationId, string.Empty, CkMethodAuthorizationErrors.Forbidden(call.MethodId)))
                 .ConfigureAwait(false);
+        }
+
+        if (tenantCheck.IsParentTenantAdministration)
+        {
+            // The grant line of the parent-tenant administration rule, written only for an actual grant (tenant rule, scopes
+            // and roles passed). It names the client, never the subject; the executing host counts the decision.
+            logger.LogInformation(
+                "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
+                "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",
+                RtLoggableCaller.ClientName(principal!.TokenClientId ?? principal.ClientId), principal.TokenTenantId,
+                call.MethodId, call.TenantId, "gateway");
         }
 
         // 1b. the size of the parameters (AB#7665, F-2): after authorization (a caller who may not call the method learns
