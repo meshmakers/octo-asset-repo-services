@@ -111,13 +111,21 @@ operations through `runtime.operations`. **Mirror of the REST rule, no wider acc
 (`CkParentTenantAdministrationMethods`, `CkMethodCallerTenantRule.EvaluateAsync`, `octo-common-services/docs/method-pipeline.md`); this service has three
 pieces:
 
-- **Gateway** (`CkMethodGateway`, step 0): `CkMethodCallerTenantCheck.CheckAsync` with the registered `ITenantHierarchyReader`. A **user**
-  token of P passes for a method of the **closed list** (`System.Bot/TenantRepository.Dump-1`, `Restore-1`, `ExportArchiveData-1`,
-  `ImportArchiveData-1`) when C is a registered child of P (one level; the system tenant reaches every tenant; cached, fail-closed).
-  Every other method, a sibling, a grandchild, a child calling its parent, a deleted or unregistered child and every service token
-  stay `METHOD_FORBIDDEN` / `tenant-not-allowed`, nothing read or dispatched. The declared roles (`TenantManagement`, the REST policy
-  `TenantJobManagementPolicy`) are judged on P's token as for every caller. The bus host in bot-services re-checks the forwarded token
-  with the same rule (`ValidateForMethodAsync`) including the tenant generation of P.
+- **Gateway** (`CkMethodGateway`, step 0): reads the method's definition from C's CK cache first (AB#10955), then
+  `CkMethodCallerTenantCheck.CheckAsync` with that definition and the registered `ITenantHierarchyReader`. A **user** token of P
+  passes for a method that **opts in** - its CK v2 declaration `authorization.allowParentTenantAdministration: true`, or during the
+  transition the closed list (`System.Bot/TenantRepository.Dump-1`, `Restore-1`, `ExportArchiveData-1`, `ImportArchiveData-1`) -
+  when C is a registered child of P (one level; the system tenant reaches every tenant; cached, fail-closed). Reading the definition
+  first changes no answer: an unknown method does not opt in and gets the same refusal. Every other method, a sibling, a grandchild,
+  a child calling its parent, a deleted or unregistered child and every service token stay `METHOD_FORBIDDEN` /
+  `tenant-not-allowed`, nothing read or dispatched. Step 1 calls the evaluator with the call context
+  (`CkMethodCallContext(tenant, method)`): on P's token only a declared role grants (`TenantManagement` for the bot methods, the REST
+  policy `TenantJobManagementPolicy`); `allowSelf`, `anyTenantCaller` and the administrator default never do (`not-authorized`).
+  `anyTenantCaller: true` admits any user of C with `octo_api` and the declared scopes, never a service token or P's user. The
+  gateway's pre-check does not count the grant; the host that executes it does (`octo.tenant_auth.decisions`, `transport=method`).
+  The bus host in bot-services re-checks the forwarded token with the same rule (`ValidateForRequestAsync`, definition from its own
+  CK cache) including the tenant generation of P. Tests: `ParentTenantAdministrationGatewayTests` (closed list and keys, abuse cases
+  of AB#10955).
 - **`runtime.operations`** (`CkMethodOperationReader`): a user token issued for another tenant than the route reads only on the
   parent path: role `TenantManagement` **and** a registered child; then only records of the closed list
   (`CkMethodOperationQuery.MethodIds`, and the page is filtered again in the reader in case a store ignores the set), with the

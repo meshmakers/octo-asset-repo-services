@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **AB#10955** - CK method gateway: the method's definition is read from the call tenant's CK cache before the caller-tenant
+  check, which takes it (`CkMethodCallerTenantCheck.CheckAsync` with the definition): a method opts in to parent-tenant
+  administration through `authorization.allowParentTenantAdministration` (or the transitional closed list). The evaluator gets
+  the call context: a parent's user token passes only with a declared role; `anyTenantCaller` admits users of the call tenant
+  without a role. Refusals are unchanged for every method without the keys. Docs: `docs/method-gateway.md`.
+
 - **AB#10765** - CK model draft check (`models/ValidateCk`, source path of `ImportCk`): a `.yml` file directly in an
   element folder (`types/pump.yml`) is no longer reported as not read (177), because the CK compiler now reads `*.yml`
   as well as `*.yaml` there. Subfolders, wrong folder names, other extension spellings (`.YAML`, `.YML`) and files at

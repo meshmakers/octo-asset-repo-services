@@ -134,9 +134,13 @@ internal sealed class CkMethodGateway(
         // whether the method or the target exists, whether its roles fit or whether its parameters are valid. Same rule and
         // answer as the in-process transport's filter (AB#8711), independent of the HTTP tenant gate's mode. AB#8986: a user
         // token of a parent tenant passes for the closed method list (CkParentTenantAdministrationMethods) on a registered
-        // child tenant; the roles and every later step are judged as for any caller.
-        var tenantCheck = await CkMethodCallerTenantCheck.CheckAsync(principal, call.TenantId, call.MethodId,
-            tenantOptions?.Value ?? new TenantAuthorizationOptions(), hierarchyReader, logger, "gateway")
+        // child tenant; the roles and every later step are judged as for any caller. AB#10955: the method opts in through
+        // its CK definition (authorization.allowParentTenantAdministration) or, during the transition, the closed list, so
+        // the definition is read from the call tenant's CK cache first. Reading it changes no answer: an unknown method
+        // does not opt in, and the refusal of the tenant check is the same whether the method exists or not.
+        var definition = definitionSource.Find(call.TenantId, call.CkTypeId, call.MethodId);
+        var tenantCheck = await CkMethodCallerTenantCheck.CheckAsync(principal, call.TenantId, call.MethodId, definition,
+            tenantOptions?.Value ?? new TenantAuthorizationOptions(), hierarchyReader, logger, "gateway", null)
             .ConfigureAwait(false);
         if (tenantCheck.IsRefused)
         {
@@ -149,10 +153,12 @@ internal sealed class CkMethodGateway(
         }
 
         // 1. authorize. Nothing about the target has been read; the answer depends on the method and the caller only.
-        var definition = definitionSource.Find(call.TenantId, call.CkTypeId, call.MethodId);
+        // The evaluator gets the call context (AB#10955): a parent's user token passes only an opted-in method with a
+        // declared role, and anyTenantCaller only for a user of the call tenant.
         var decision = definition == null
             ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)
-            : evaluator.Evaluate(definition.Authorization, definition.Kind, call.TargetRtId, principal);
+            : evaluator.Evaluate(definition.Authorization, definition.Kind, call.TargetRtId, principal,
+                new CkMethodCallContext(call.TenantId, call.MethodId));
         if (!decision.Allowed)
         {
             // The log names the rule and the method, never the target, the parameters or the token.

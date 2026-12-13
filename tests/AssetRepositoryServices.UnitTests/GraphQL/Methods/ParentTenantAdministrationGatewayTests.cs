@@ -63,14 +63,29 @@ public class ParentTenantAdministrationGatewayTests
         };
     }
 
-    private ICkMethodGateway Gateway(ITenantHierarchyReader? hierarchy)
+    /// <summary>AB#10955: a source that returns the given authorization, or no definition at all.</summary>
+    private sealed class KeyedSource(CkMethodAuthorizationDto? authorization, bool known = true)
+        : ICkMethodAuthorizationDefinitionSource
+    {
+        public CkMethodDto? Find(string tenantId, string ckTypeId, string qualifiedMethodId) =>
+            known
+                ? new CkMethodDto
+                {
+                    MethodId = qualifiedMethodId[(qualifiedMethodId.LastIndexOf('.') + 1)..],
+                    Kind = CkMethodKindDto.Static,
+                    Authorization = authorization
+                }
+                : null;
+    }
+
+    private ICkMethodGateway Gateway(ITenantHierarchyReader? hierarchy, ICkMethodAuthorizationDefinitionSource? source = null)
     {
         var timeout = A.Fake<ICkMethodTimeoutResolver>();
         A.CallTo(() => timeout.GetDeadlineUtc(A<string>._, A<string>._, A<string>._))
             .Returns(DateTime.UtcNow.AddSeconds(15));
         return new CkMethodGateway(
             new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions())),
-            new Source(), timeout, _dispatcher, A.Fake<ICkMethodAuditRecorder>(),
+            source ?? new Source(), timeout, _dispatcher, A.Fake<ICkMethodAuditRecorder>(),
             NullLogger<CkMethodGateway>.Instance, tenantOptions: Options.Create(new TenantAuthorizationOptions()),
             hierarchyReader: hierarchy);
     }
@@ -147,6 +162,88 @@ public class ParentTenantAdministrationGatewayTests
         var response = await InvokeAsync(Gateway(null), Token(Parent), Child);
 
         Assert.Equal(CkMethodTokenReasons.TenantNotAllowed, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Empty(_dispatched);
+    }
+
+    // ---------------------------------------------------------------- AB#10955: the CK keys
+
+    private const string KeyMethod = "Test.Admin/Estate.Administer-1";
+
+    private static CkMethodAuthorizationDto ParentKey() => new()
+    {
+        Roles = [CkParentTenantAdministrationMethods.RequiredRole],
+        AllowParentTenantAdministration = true
+    };
+
+    [Fact]
+    public async Task Key_ParentOnItsChild_MethodNotOnTheList_IsDispatchedForTheChild()
+    {
+        var response = await InvokeAsync(Gateway(new Hierarchy(), new KeyedSource(ParentKey())), Token(Parent), Child,
+            KeyMethod);
+
+        Assert.True(response.Success);
+        Assert.Equal(Child, Assert.Single(_dispatched).TenantId);
+    }
+
+    public static TheoryData<string, string, bool, bool, string> KeyRefused() => new()
+    {
+        // because, call tenant, user token, role, expected reason
+        { "abuse 3: a tenant that is not the parent's child", "unrelated1", true, true, CkMethodTokenReasons.TenantNotAllowed },
+        { "abuse 11: grandchild of an ordinary parent", Grandchild, true, true, CkMethodTokenReasons.TenantNotAllowed },
+        { "abuse 4: service token of the parent", Child, false, true, CkMethodTokenReasons.TenantNotAllowed },
+        { "abuse 5: without the declared role", Child, true, false, "not-authorized" }
+    };
+
+    [Theory]
+    [MemberData(nameof(KeyRefused))]
+    public async Task Key_OutsideTheRule_IsRefused_AndDispatchesNothing(string because, string callTenant, bool user,
+        bool role, string expectedReason)
+    {
+        var response = await InvokeAsync(Gateway(new Hierarchy(), new KeyedSource(ParentKey())),
+            Token(Parent, user, role), callTenant, KeyMethod);
+
+        Assert.False(response.Success, because);
+        Assert.Equal(expectedReason, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Empty(_dispatched);
+        Assert.Equal(0, _targetReads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Key_MethodWithoutOptIn_OrUnknown_IsTheSameRefusalAsToday(bool known)
+    {
+        var source = new KeyedSource(new CkMethodAuthorizationDto { Roles = [CkParentTenantAdministrationMethods.RequiredRole] },
+            known);
+
+        var response = await InvokeAsync(Gateway(new Hierarchy(), source), Token(Parent), Child, KeyMethod);
+
+        Assert.Equal(CkMethodTokenReasons.TenantNotAllowed, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Empty(_dispatched);
+        Assert.Equal(0, _targetReads);
+    }
+
+    [Fact]
+    public async Task AnyTenantCaller_UserOfTheCallTenantWithoutRole_IsDispatched()
+    {
+        var response = await InvokeAsync(Gateway(new Hierarchy(),
+            new KeyedSource(new CkMethodAuthorizationDto { AnyTenantCaller = true })), Token(Child, role: false), Child, KeyMethod);
+
+        Assert.True(response.Success);
+    }
+
+    [Theory]
+    [InlineData("abuse 9: service token of the call tenant without role", Child, false, "not-authorized")]
+    [InlineData("abuse 10: user of the parent on its child", Parent, true, CkMethodTokenReasons.TenantNotAllowed)]
+    public async Task AnyTenantCaller_OutsideTheRule_IsRefused(string because, string tokenTenant, bool user,
+        string expectedReason)
+    {
+        var response = await InvokeAsync(Gateway(new Hierarchy(),
+                new KeyedSource(new CkMethodAuthorizationDto { AnyTenantCaller = true })), Token(tokenTenant, user, role: false),
+            Child, KeyMethod);
+
+        Assert.False(response.Success, because);
+        Assert.Equal(expectedReason, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
         Assert.Empty(_dispatched);
     }
 }
