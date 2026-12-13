@@ -123,7 +123,7 @@ pieces:
   stay `METHOD_FORBIDDEN` / `tenant-not-allowed`, nothing read or dispatched. On an **opted-in** method a user token of another
   tenant that the rule refuses - a sibling, a grandchild of an ordinary parent, a child calling its parent, a deleted or unregistered
   child, a failed hierarchy lookup - gets `METHOD_FORBIDDEN` / `not-authorized`, the answer of a home-tenant caller without the
-  right, so the response never tells whether the target is a child (AB#10955; the log keeps the verdict). Step 1 calls the evaluator with the call context
+  right, so the response never tells whether the target is a child (the log keeps the verdict). Step 1 calls the evaluator with the call context
   (`CkMethodCallContext(tenant, method)`): on P's token only a declared role grants (`TenantManagement` for the bot methods, the REST
   policy `TenantJobManagementPolicy`); `allowSelf`, `anyTenantCaller` and the administrator default never do (`not-authorized`).
   `anyTenantCaller: true` admits any user of C with `octo_api` and the declared scopes, never a service token or P's user. The

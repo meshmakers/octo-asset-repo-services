@@ -164,7 +164,7 @@ public class ParentTenantAdministrationGatewayTests
     {
         // because, call tenant, user token, role, method, expected reason
         { "method not on the closed list", Child, true, true, OtherMethod, CkMethodTokenReasons.TenantNotAllowed },
-        // AB#10955: a refused user token on an opted-in method gets the answer of a missing right
+        // A refused user token on an opted-in method gets the answer of a missing right
         { "grandchild of an ordinary parent", Grandchild, true, true, Dump, CkMethodAuthorizationErrors.ReasonNotAuthorized },
         { "a tenant that is not the parent's child", "unrelated1", true, true, Dump, CkMethodAuthorizationErrors.ReasonNotAuthorized },
         { "service token of the parent", Child, false, true, Dump, CkMethodTokenReasons.TenantNotAllowed },
@@ -226,10 +226,10 @@ public class ParentTenantAdministrationGatewayTests
     public static TheoryData<string, string, bool, bool, string> KeyRefused() => new()
     {
         // because, call tenant, user token, role, expected reason
-        { "abuse 3: a tenant that is not the parent's child", "unrelated1", true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
-        { "abuse 11: grandchild of an ordinary parent", Grandchild, true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
-        { "abuse 4: service token of the parent", Child, false, true, CkMethodTokenReasons.TenantNotAllowed },
-        { "abuse 5: without the declared role", Child, true, false, "not-authorized" }
+        { "abuse: a tenant that is not the parent's child", "unrelated1", true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
+        { "abuse: grandchild of an ordinary parent", Grandchild, true, true, CkMethodAuthorizationErrors.ReasonNotAuthorized },
+        { "abuse: service token of the parent", Child, false, true, CkMethodTokenReasons.TenantNotAllowed },
+        { "abuse: without the declared role", Child, true, false, "not-authorized" }
     };
 
     [Theory]
@@ -271,8 +271,8 @@ public class ParentTenantAdministrationGatewayTests
     }
 
     [Theory]
-    [InlineData("abuse 9: service token of the call tenant without role", Child, false, "not-authorized")]
-    [InlineData("abuse 10: user of the parent on its child", Parent, true, CkMethodTokenReasons.TenantNotAllowed)]
+    [InlineData("abuse: service token of the call tenant without role", Child, false, "not-authorized")]
+    [InlineData("abuse: user of the parent on its child", Parent, true, CkMethodTokenReasons.TenantNotAllowed)]
     public async Task AnyTenantCaller_OutsideTheRule_IsRefused(string because, string tokenTenant, bool user,
         string expectedReason)
     {
