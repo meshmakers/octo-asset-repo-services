@@ -116,8 +116,10 @@ pieces:
   `CkMethodCallerTenantCheck.CheckAsync` with that definition and the registered `ITenantHierarchyReader`. A **user** token of P
   passes for a method that **opts in** - its CK v2 declaration `authorization.allowParentTenantAdministration: true`, or during the
   transition the closed list (`System.Bot/TenantRepository.Dump-1`, `Restore-1`, `ExportArchiveData-1`, `ImportArchiveData-1`) -
-  when C is a registered child of P (one level; the system tenant reaches every tenant; cached, fail-closed). Reading the definition
-  first changes no answer: an unknown method does not opt in and gets the same refusal. Every other method and every service token
+  when C is a registered child of P (one level; the system tenant reaches every tenant; cached, fail-closed). An unknown method does
+  not opt in and gets the refusal of a method without the opt-in. Residual: because the opt-in is read from C's model, whether a
+  foreign user token gets the opt-in answer (`not-authorized`) or `tenant-not-allowed` reveals whether C's model declares that
+  method as opted-in - no hierarchy information beyond that. Every other method and every service token
   stay `METHOD_FORBIDDEN` / `tenant-not-allowed`, nothing read or dispatched. On an **opted-in** method a user token of another
   tenant that the rule refuses - a sibling, a grandchild of an ordinary parent, a child calling its parent, a deleted or unregistered
   child, a failed hierarchy lookup - gets `METHOD_FORBIDDEN` / `not-authorized`, the answer of a home-tenant caller without the
