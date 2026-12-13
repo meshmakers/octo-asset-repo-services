@@ -3,6 +3,7 @@ using Asp.Versioning;
 using Duende.IdentityModel;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.CkModelCatalog;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkImport;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.UpgradeGuard;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
@@ -35,8 +36,6 @@ public class ModelsController : ControllerBase
 {
     private readonly ICatalogService _catalogService;
     private readonly IAuthorizationService _authorizationService;
-    private readonly ICkJsonSerializer _ckJsonSerializer;
-    private readonly ICkSerializer _ckSerializer;
     private readonly IDistributedCacheService _distributedCache;
     private readonly ICommandClient<ExportRtByQueryCommandRequest> _exportRtByQueryCommandClient;
     private readonly ICommandClient<ExportRtByDeepGraphCommandRequest> _exportRtByDeepGraphCommandClient;
@@ -49,6 +48,7 @@ public class ModelsController : ControllerBase
     private readonly ISystemContext _systemContext;
     private readonly ICkModelUpgradeService _upgradeService;
     private readonly ICkModelDraftValidator _draftValidator;
+    private readonly ICkImportPreCheckService _importPreCheck;
 
     /// <summary>
     ///     Constructor
@@ -87,7 +87,6 @@ public class ModelsController : ControllerBase
         ICkModelDraftValidator draftValidator)
     {
         _draftValidator = draftValidator;
-        _ckSerializer = ckSerializer;
         _authorizationService = authorizationService;
         _distributedCache = distributedCache;
         _exportRtByQueryCommandClient = exportRtByQueryCommandClient;
@@ -96,12 +95,15 @@ public class ModelsController : ControllerBase
         _importCkCommandClient = importCkCommandClient;
         _importCkBatchCommandClient = importCkBatchCommandClient;
         _catalogService = catalogService;
-        _ckJsonSerializer = ckJsonSerializer;
         _systemContext = systemContext;
         _upgradeService = upgradeService;
         _migrationService = migrationService;
         _libraryStatusService = libraryStatusService;
         _logger = logger;
+        // The import pre-checks run in the same service as the bus consumer of CkImportPreCheckRequest (AB#10950), built
+        // from this controller's dependencies and logger, so REST and the bot's import methods judge with one code path.
+        _importPreCheck = new CkImportPreCheckService(catalogService, ckJsonSerializer, ckSerializer, distributedCache,
+            systemContext, libraryStatusService, draftValidator, logger);
     }
 
     // POST: {tenantId}/v1/Models/ExportRtByQuery
@@ -385,50 +387,22 @@ public class ModelsController : ControllerBase
             // The upload is read once; the refusal and the upgrade guard judge exactly the bytes that are
             // cached for bot-services, so the importing job can never see another model than the one judged here.
             var upload = await ReadUploadAsync(file);
-
-            // A zip with ckModel.yaml is a source draft: compiled here on the path of ValidateCk (same extraction
-            // limits, same compiler); only the compiled model is judged and cached, so the job reads a compiled model.
-            var source = await _draftValidator.TryCompileSourceAsync(upload, file.FileName, file.ContentType,
-                HttpContext.RequestAborted);
-            if (source is { Model: null })
+            var check = await _importPreCheck.CheckFileAsync(tenantId, upload, file.FileName, file.ContentType,
+                forceBreakingUpdate, CallerDescription.From(HttpContext.User), HttpContext.RequestAborted);
+            switch (check.Status)
             {
-                return CkModelCompileFailedError.CreateResult(file.FileName, source.Findings);
+                case CkImportPreCheckStatus.Accepted:
+                    break;
+                case CkImportPreCheckStatus.CompileFailed:
+                    return CkModelCompileFailedError.CreateResult(file.FileName, check.CompileFindings!);
+                case CkImportPreCheckStatus.UpgradeBlocked:
+                    return CkUpgradeBlockedError.CreateFileImportResult(file.FileName, check.UpdateSet,
+                        check.Blockers);
+                default:
+                    return ToRefusalResult(check, notFoundAs404: false);
             }
 
-            var compiled = source?.Model ?? await ReadCompiledModelAsync(file, upload);
-
-            // Service-managed models (System, System.*) are never imported by a caller - before anything is
-            // cached or queued, whatever the version and whoever calls, forceBreakingUpdate included.
-            var serviceManaged = source != null
-                ? FindServiceManagedInCompiled(compiled)
-                : await FindServiceManagedInUploadAsync(file, upload, compiled);
-            if (serviceManaged.Count > 0)
-            {
-                LogServiceManagedRefusal(tenantId, serviceManaged, "ImportCk");
-                return ServiceManagedImportGuard.CreateResult(serviceManaged);
-            }
-
-            // AB#6966: tenant upgrade guard - before anything is cached or queued.
-            var blockers = await _libraryStatusService.EvaluateFileImportBlockersAsync(tenantId, [compiled],
-                HttpContext.RequestAborted);
-            if (blockers.Count > 0)
-            {
-                var updateSet = new List<string> { compiled.ModelId.FullName };
-                if (!forceBreakingUpdate)
-                {
-                    return CkUpgradeBlockedError.CreateFileImportResult(file.FileName, updateSet, blockers.ToList());
-                }
-
-                _logger.LogWarning(
-                    "Forced breaking CK update on tenant {TenantId} by {Caller}: file import {File} of {UpdateSet} breaks {BlockerCount} installed model(s): {Blockers}",
-                    tenantId, CallerDescription.From(HttpContext.User), file.FileName, string.Join(", ", updateSet),
-                    blockers.Count,
-                    string.Join("; ", blockers.Select(b => $"{b.Dependent} [{b.Kind} {b.Subject}] by {b.Update}")));
-            }
-
-            var cacheKey = source != null
-                ? await SerializeModelToCache(tenantId, compiled)
-                : await AddUploadToCache(tenantId, file, upload);
+            var cacheKey = check.CacheKeys[0];
             var args = new ImportCkCommandRequest(tenantId, cacheKey);
             var r =
                 await _importCkCommandClient.GetResponse<JobCreatedResponse>(args);
@@ -544,58 +518,14 @@ public class ModelsController : ControllerBase
                 return BadRequest(new OperationFailedErrorDto("ModelId is required"));
             }
 
-            var ckModelId = new CkModelId(request.ModelId);
-
-            // Service-managed models are never imported by a caller (requested id first, content below).
-            if (ServiceManagedImportGuard.IsServiceManaged(ckModelId.Name))
+            var check = await _importPreCheck.CheckCatalogModelAsync(tenantId, request.CatalogName, request.ModelId,
+                request.ForceBreakingUpdate, CallerDescription.From(HttpContext.User), HttpContext.RequestAborted);
+            if (!check.Accepted)
             {
-                LogServiceManagedRefusal(tenantId, [ckModelId.FullName], "ImportFromCatalog");
-                return ServiceManagedImportGuard.CreateResult([ckModelId.FullName]);
+                return ToRefusalResult(check, notFoundAs404: true);
             }
 
-            var operationResult = new OperationResult();
-
-            var compiledModel =
-                await _catalogService.GetAsync(request.CatalogName, ckModelId, operationResult);
-
-            if (compiledModel == null)
-            {
-                return NotFound();
-            }
-
-            // Judged by the content that is cached and imported, not by the requested id.
-            if (ServiceManagedImportGuard.IsServiceManaged(compiledModel.ModelId?.Name))
-            {
-                LogServiceManagedRefusal(tenantId, [compiledModel.ModelId!.FullName], "ImportFromCatalog");
-                return ServiceManagedImportGuard.CreateResult([compiledModel.ModelId.FullName]);
-            }
-
-            if (operationResult.HasErrors || operationResult.HasFatalErrors)
-            {
-                return BadRequest(new OperationFailedErrorDto(
-                    string.Join("; ", operationResult.Messages.Select(m => m.MessageText))));
-            }
-
-            // Check system dependency compatibility
-            var tenantContext = await _systemContext.FindTenantContextAsync(tenantId);
-            var sysVersions = await _libraryStatusService.GetInstalledSystemVersionsAsync(tenantContext);
-            var (isCompatible, incompatibilityReason) = await _libraryStatusService.CheckSystemCompatibilityAsync(
-                ckModelId, sysVersions, new HashSet<string>(), new List<string>(), CancellationToken.None);
-            if (!isCompatible)
-            {
-                return BadRequest(new OperationFailedErrorDto(
-                    $"Import blocked: {incompatibilityReason}"));
-            }
-
-            // AB#6870: tenant upgrade guard - before anything is cached or queued.
-            var refusal = await EnforceUpgradeGuardAsync(tenantId, [ckModelId], request.ForceBreakingUpdate);
-            if (refusal != null)
-            {
-                return refusal;
-            }
-
-            // Serialize the compiled model to JSON and cache it
-            var cacheKey = await SerializeModelToCache(tenantId, compiledModel);
+            var cacheKey = check.CacheKeys[0];
 
             var args = new ImportCkCommandRequest(tenantId, cacheKey);
             var r = await _importCkCommandClient.GetResponse<JobCreatedResponse>(args);
@@ -937,81 +867,15 @@ public class ModelsController : ControllerBase
                 return BadRequest(new OperationFailedErrorDto("CatalogName and at least one ModelId are required"));
             }
 
-            // One service-managed model refuses the whole batch, before anything is loaded, cached or queued.
-            var requestedServiceManaged = request.ModelIds.Select(id => new CkModelId(id))
-                .Where(id => ServiceManagedImportGuard.IsServiceManaged(id.Name)).Select(id => id.FullName).ToList();
-            if (requestedServiceManaged.Count > 0)
+            var check = await _importPreCheck.CheckCatalogBatchAsync(tenantId, request.CatalogName,
+                request.ModelIds, request.ForceBreakingUpdate, CallerDescription.From(HttpContext.User),
+                HttpContext.RequestAborted);
+            if (!check.Accepted)
             {
-                LogServiceManagedRefusal(tenantId, requestedServiceManaged, "ImportFromCatalogBatch");
-                return ServiceManagedImportGuard.CreateResult(requestedServiceManaged);
+                return ToRefusalResult(check, notFoundAs404: false);
             }
 
-            // Pre-check system compatibility for all models
-            var tenantContext = await _systemContext.FindTenantContextAsync(tenantId);
-            var sysVersions = await _libraryStatusService.GetInstalledSystemVersionsAsync(tenantContext);
-
-            foreach (var modelId in request.ModelIds)
-            {
-                var checkId = new CkModelId(modelId);
-                var (isCompatible, reason) = await _libraryStatusService.CheckSystemCompatibilityAsync(
-                    checkId, sysVersions, new HashSet<string>(), new List<string>(), CancellationToken.None);
-                if (!isCompatible)
-                {
-                    return BadRequest(new OperationFailedErrorDto(
-                        $"Import blocked for '{modelId}': {reason}"));
-                }
-            }
-
-            // Load every model first, judge the whole set with the tenant upgrade guard (AB#6870), and only then
-            // cache and queue: a refused set leaves nothing behind (no cache entry, no job, no partial import).
-            var compiledModels = new List<CkCompiledModelRoot>();
-            foreach (var modelId in request.ModelIds)
-            {
-                var ckModelId = new CkModelId(modelId);
-                var operationResult = new OperationResult();
-                var compiledModel = await _catalogService.GetAsync(
-                    request.CatalogName, ckModelId, operationResult);
-
-                if (compiledModel == null)
-                {
-                    return BadRequest(new OperationFailedErrorDto(
-                        $"Model '{modelId}' not found in catalog '{request.CatalogName}'"));
-                }
-
-                compiledModels.Add(compiledModel);
-            }
-
-            // Judged by the content that is cached and imported, not by the requested ids.
-            var loadedServiceManaged = compiledModels
-                .Where(m => ServiceManagedImportGuard.IsServiceManaged(m.ModelId?.Name))
-                .Select(m => m.ModelId!.FullName).ToList();
-            if (loadedServiceManaged.Count > 0)
-            {
-                LogServiceManagedRefusal(tenantId, loadedServiceManaged, "ImportFromCatalogBatch");
-                return ServiceManagedImportGuard.CreateResult(loadedServiceManaged);
-            }
-
-            var refusal = await EnforceUpgradeGuardAsync(tenantId,
-                compiledModels.Select(m => m.ModelId).ToList(), request.ForceBreakingUpdate);
-            if (refusal != null)
-            {
-                return refusal;
-            }
-
-            // Cache all models upfront, then submit a single batch job that imports
-            // them sequentially. This prevents race conditions where parallel Hangfire
-            // jobs try to resolve dependencies against models still in "Importing" state.
-            var cacheKeys = new List<string>();
-            foreach (var compiledModel in compiledModels)
-            {
-                var cacheKey = await SerializeModelToCache(tenantId, compiledModel);
-                cacheKeys.Add(cacheKey);
-            }
-
-            if (cacheKeys.Count == 0)
-            {
-                return BadRequest(new OperationFailedErrorDto("No models were imported"));
-            }
+            var cacheKeys = check.CacheKeys.ToList();
 
             // Submit as a single sequential batch job
             var batchArgs = new ImportCkBatchCommandRequest(tenantId, cacheKeys);
@@ -1090,53 +954,9 @@ public class ModelsController : ControllerBase
         }
     }
 
-    /// <summary>
-    ///     Tenant upgrade guard enforcement (AB#6870): judges <paramref name="updateSet" /> as one set against the
-    ///     tenant. Returns <c>null</c> when the import may proceed (nothing breaks, or the caller forced it - then the
-    ///     blockers and the caller are logged at WARN), otherwise the <c>409 CK_UPGRADE_BLOCKED</c> result. A guard
-    ///     failure propagates (the import fails closed, it is not silently allowed).
-    /// </summary>
-    private async Task<IActionResult?> EnforceUpgradeGuardAsync(string tenantId, IReadOnlyList<CkModelId> updateSet,
-        bool forceBreakingUpdate)
-    {
-        var blockers = await _libraryStatusService.EvaluateUpdateSetBlockersAsync(tenantId, updateSet,
-            HttpContext.RequestAborted);
-        if (blockers.Count == 0)
-        {
-            return null;
-        }
-
-        var requested = updateSet.Select(m => m.FullName).ToList();
-        if (forceBreakingUpdate)
-        {
-            _logger.LogWarning(
-                "Forced breaking CK update on tenant {TenantId} by {Caller}: importing {UpdateSet} breaks {BlockerCount} installed model(s): {Blockers}",
-                tenantId, CallerDescription.From(HttpContext.User), string.Join(", ", requested), blockers.Count,
-                string.Join("; ", blockers.Select(b => $"{b.Dependent} [{b.Kind} {b.Subject}] by {b.Update}")));
-            return null;
-        }
-
-        return CkUpgradeBlockedError.CreateResult(requested, blockers.ToList());
-    }
-
     private async Task<CkCompiledModelRoot?> LoadCatalogModelAsync(CkModelId modelId,
         CancellationToken cancellationToken) =>
         await _catalogService.GetAsync(modelId, new OperationResult(), cancellationToken: cancellationToken);
-
-    private async Task<string> SerializeModelToCache(string tenantId,
-        ConstructionKit.Contracts.DataTransferObjects.CkCompiledModelRoot compiledModel)
-    {
-        await using var memoryStream = new MemoryStream();
-        await using var streamWriter = new StreamWriter(memoryStream, leaveOpen: true);
-        await _ckJsonSerializer.SerializeAsync(streamWriter, compiledModel);
-        await streamWriter.FlushAsync();
-        memoryStream.Position = 0;
-
-        var fileName = $"{compiledModel.ModelId.FullName}.json";
-        var key = await _distributedCache.CreateStreamAsync(tenantId, memoryStream, "application/json", fileName,
-            TimeSpan.FromHours(1));
-        return key;
-    }
 
     /// <summary>Reads the upload once; every later step (refusal, upgrade guard, cache) uses these bytes.</summary>
     private static async Task<byte[]> ReadUploadAsync(IFormFile? file)
@@ -1156,51 +976,6 @@ public class ModelsController : ControllerBase
 
         return buffer.ToArray();
     }
-
-    /// <summary>
-    ///     Reads the uploaded file the way the import job does (json or yaml; a zip is opened for its .json, else its
-    ///     .yaml) so that the upgrade guard judges exactly what would be imported. Throws
-    ///     <see cref="InvalidOperationException" /> (a 400) when the file cannot be read as a compiled CK model.
-    /// </summary>
-    private async Task<CkCompiledModelRoot> ReadCompiledModelAsync(IFormFile file, byte[] upload) =>
-        await CkModelFileReader.ReadCompiledModelAsync(_ckSerializer, new MemoryStream(upload, writable: false),
-            file.FileName, CkModelFileReader.IsZip(file.ContentType));
-
-    /// <summary>
-    ///     The service-managed models an upload would import: the model read by the regular read and, for a zip (by
-    ///     content type or by content), every other CK model entry of it.
-    /// </summary>
-    private async Task<IReadOnlyList<string>> FindServiceManagedInUploadAsync(IFormFile file, byte[] upload,
-        CkCompiledModelRoot compiled)
-    {
-        var ids = new List<CkModelId>();
-        if (compiled.ModelId != null)
-        {
-            ids.Add(compiled.ModelId);
-        }
-
-        if (CkModelFileReader.IsZip(file.ContentType) || CkModelFileReader.LooksLikeZip(upload))
-        {
-            ids.AddRange(await CkModelFileReader.ReadZipEntryModelIdsAsync(_ckSerializer, upload));
-        }
-
-        return ids.Where(id => ServiceManagedImportGuard.IsServiceManaged(id.Name)).Select(id => id.FullName)
-            .Distinct(StringComparer.Ordinal).ToList();
-    }
-
-    /// <summary>
-    ///     The service-managed model of a compiled source draft: only the compiled model is cached and imported, so its id
-    ///     is the only one to judge.
-    /// </summary>
-    private static IReadOnlyList<string> FindServiceManagedInCompiled(CkCompiledModelRoot compiled) =>
-        compiled.ModelId != null && ServiceManagedImportGuard.IsServiceManaged(compiled.ModelId.Name)
-            ? [compiled.ModelId.FullName]
-            : [];
-
-    private void LogServiceManagedRefusal(string tenantId, IReadOnlyCollection<string> models, string operation) =>
-        _logger.LogWarning(
-            "Refused {Operation} of service-managed CK model(s) {Models} on tenant {TenantId} by {Caller}",
-            operation, string.Join(", ", models), tenantId, CallerDescription.From(HttpContext.User));
 
     /// <summary>
     ///     AB#6966: overriding the tenant upgrade guard is a data model operation. Since AB#8529 the <c>ImportCk</c>
@@ -1223,11 +998,16 @@ public class ModelsController : ControllerBase
         return key;
     }
 
-    private async Task<string> AddUploadToCache(string tenantId, IFormFile file, byte[] upload)
-    {
-        await using var memoryStream = new MemoryStream(upload, writable: false);
-        var key = await _distributedCache.CreateStreamAsync(tenantId, memoryStream, file.ContentType, file.FileName,
-            TimeSpan.FromHours(1));
-        return key;
-    }
+    /// <summary>
+    ///     The REST answer of a refused import pre-check (the shapes the endpoints returned before AB#10950). The upgrade
+    ///     refusal of a file import has its own shape and is mapped by <see cref="ImportCk" />.
+    /// </summary>
+    private IActionResult ToRefusalResult(CkImportPreCheckResult check, bool notFoundAs404) =>
+        check.Status switch
+        {
+            CkImportPreCheckStatus.ServiceManaged => ServiceManagedImportGuard.CreateResult(check.ServiceManagedModels),
+            CkImportPreCheckStatus.UpgradeBlocked => CkUpgradeBlockedError.CreateResult(check.UpdateSet, check.Blockers),
+            CkImportPreCheckStatus.CatalogModelNotFound when notFoundAs404 => NotFound(),
+            _ => BadRequest(new OperationFailedErrorDto(check.Message ?? "The CK import was refused."))
+        };
 }
