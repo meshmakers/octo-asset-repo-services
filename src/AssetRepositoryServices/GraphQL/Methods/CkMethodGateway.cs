@@ -137,8 +137,10 @@ internal sealed class CkMethodGateway(
         // token of a parent tenant passes for the closed method list (CkParentTenantAdministrationMethods) on a registered
         // child tenant; the roles and every later step are judged as for any caller. The method opts in through
         // its CK definition (authorization.allowParentTenantAdministration) or, during the transition, the closed list, so
-        // the definition is read from the call tenant's CK cache first. Reading it changes no answer: an unknown method
-        // does not opt in, and the refusal of the tenant check is the same whether the method exists or not.
+        // the definition is read from the call tenant's CK cache first. An unknown method does not opt in and gets the
+        // refusal of a method without the opt-in. Residual: for a foreign user token the refusal reason (not-authorized on
+        // an opted-in method, tenant-not-allowed otherwise) reveals whether the call tenant's model declares the method
+        // with the key (the closed-list methods opt in by id); no hierarchy information beyond that.
         // No logger here: the grant line of the parent-tenant rule is written below, only once the scope and role checks
         // of step 1 allowed the call, so a refused call never leaves an "allowed" audit line.
         var definition = definitionSource.Find(call.TenantId, call.CkTypeId, call.MethodId);
