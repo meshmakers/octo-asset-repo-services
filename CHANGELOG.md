@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **AB#10950** - the bus pre-check answers `CK_UPGRADE_BLOCKED` with `UpdateSet` and every blocker in structured form
+  (`Blockers`, the members of the REST refusal's `blockers`).
+- **AB#10950** - the bus pre-check answers `CK_MODEL_COMPILE_FAILED` with `FileName` and every compile finding in
+  structured form (`CompileErrors` / `CompileWarnings`, the members of the REST refusal's `errors`/`warnings`).
+- **AB#10950** - the pre-checks of `models/ImportCk`, `ImportFromCatalog` and `ImportFromCatalogBatch` moved into one
+  service (`ICkImportPreCheckService`); the REST answers are unchanged. New bus consumer `CkImportPreCheckConsumer` on
+  `octo::asset-repo::ck-import-pre-check` runs the same checks for the bot service's CK import methods and answers with
+  the cache keys of exactly the judged models, or a refusal code (`docs/ck-model-import.md`).
 - **AB#10765** - CK model draft check (`models/ValidateCk`, source path of `ImportCk`): a `.yml` file directly in an
   element folder (`types/pump.yml`) is no longer reported as not read (177), because the CK compiler now reads `*.yml`
   as well as `*.yaml` there. Subfolders, wrong folder names, other extension spellings (`.YAML`, `.YML`) and files at

@@ -183,6 +183,37 @@ path back, `Delete` fails too). Decided 2026-10-18: the file import is guarded l
   additive/first install unchanged, unreadable file 400, fail closed, zip), `CkModelLibraryStatusUpgradeGuardTests` (explicit evaluation),
   `FileImportUpgradeGuardFlowTests` (real tenant: System file judged, default path skips it, nothing written, tenant loads).
 
+### One pre-check for REST and the bot's import methods (AB#10950)
+
+The pre-checks of `ImportCk`, `ImportFromCatalog` and `ImportFromCatalogBatch` (draft compile, service-managed refusal, system
+compatibility, catalog lookup, tenant upgrade guard, then caching exactly the judged models) live in
+`Services/CkImport/CkImportPreCheckService` (`ICkImportPreCheckService.CheckFileAsync` / `CheckCatalogModelAsync` /
+`CheckCatalogBatchAsync`). It returns a `CkImportPreCheckResult` (status, cache keys, model ids, refusal facts) and never
+writes into the cache on a refusal; an unreadable model file still throws `InvalidOperationException`.
+
+- **REST**: `ModelsController` builds the service from its own dependencies and logger (log category and lines unchanged)
+  and maps the result to the responses of before: `400 CK_MODEL_COMPILE_FAILED`, `403 CK_SERVICE_MANAGED_MODEL`,
+  `409 CK_UPGRADE_BLOCKED` (file import: `CreateFileImportResult`), `404` for a missing model of `ImportFromCatalog`, `400`
+  with the message for a missing batch model, system incompatibility or catalog errors. Input checks (tenant, catalog
+  name, model ids, empty upload) and the `forceBreakingUpdate` policy check stay in the controller. The existing
+  `ModelsController*` tests run through the service unchanged.
+- **Bus**: `Consumers/CkImportPreCheckConsumer` answers `CkImportPreCheckRequest` on `QueueNames.CkImportPreCheckCommand`
+  (shared topology, safe under competing consumers) for `System.Bot/TenantRepository.ImportCk-1` and `ImportFromCatalog-1`.
+  A file check reads the staged upload with the request's tenant only (a key of another tenant is not found), refuses
+  more than `MaxStagedUploadBytes` (30,000,000 bytes, the REST body limit of `ImportCk`) and never deletes the staged
+  key (the bot does). One catalog model runs the checks of `ImportFromCatalog`, several those of `ImportFromCatalogBatch`.
+  The answer is `CkImportPreCheckResponse`: accepted with the cache keys and model ids, or refused with
+  `CK_MODEL_COMPILE_FAILED`, `CK_SERVICE_MANAGED_MODEL`, `CK_UPGRADE_BLOCKED`, `CK_SYSTEM_INCOMPATIBLE`,
+  `CK_CATALOG_MODEL_NOT_FOUND` or `CK_IMPORT_INVALID`, the English message of the REST problem details and up to 50
+  details (refused models, blockers, compile errors). `CK_UPGRADE_BLOCKED` also carries `UpdateSet` and every blocker in
+  `Blockers` (`CkImportUpgradeBlocker`, the members of the REST refusal's `blockers`, mapped by `ToContract`), so the
+  bot method passes the same list on (test: `Catalog_UpgradeBlocked_CarriesTheSameBlockersAndUpdateSetAsTheRestRefusal`). `CK_MODEL_COMPILE_FAILED` also carries `FileName` and every finding in `CompileErrors` / `CompileWarnings`
+  (`CkImportCompileFinding`, the members of the REST refusal's `errors`/`warnings`; test:
+  `File_DraftWithCompileErrors_CarriesTheSameFindingsAsTheRestRefusal`). Role checks are the bot method's (it declares the REST roles); the
+  forced-update WARN names the caller description the bot sends. An unexpected error faults the message; the bot then
+  fails the import with `pre-check-unavailable`.
+- Tests: `CkImportPreCheckConsumerTests`.
+
 ### Tenant upgrade guard for blueprints
 
 The tenant blueprint endpoints apply the guard to the CK models a blueprint installs or raises (`TenantApi/v1/Controllers/BlueprintsController`).

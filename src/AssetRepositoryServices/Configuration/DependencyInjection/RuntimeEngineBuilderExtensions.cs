@@ -433,6 +433,10 @@ public static class RuntimeEngineBuilderExtensions
             c.AddCommandClient<ImportRtCommandRequest>(QueueNames.ImportRtCommand);
             c.AddCommandClient<ImportCkCommandRequest>(QueueNames.ImportCkCommand);
             c.AddCommandClient<ImportCkBatchCommandRequest>(QueueNames.ImportCkBatchCommand);
+            // AB#10950: the bot service's CK import methods ask for the REST pre-checks. Shared topology: a new command
+            // name (no classic queue to migrate); safe under competing consumers (no state between messages).
+            c.AddCommandConsumer<CkImportPreCheckConsumer, CkImportPreCheckRequest>(QueueNames.CkImportPreCheckCommand,
+                new Meshmakers.Octo.Common.DistributionEventHub.Services.CommandConsumerOptions());
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PosUpdateTenant>();
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PreDeleteTenant>();
             // AB#7026: the dispatcher of the method resolver learns the live handlers from their announcements.
@@ -538,6 +542,19 @@ public static class RuntimeEngineBuilderExtensions
         builder.Services.AddTransient<ICkModelLibraryStatusService, CkModelLibraryStatusService>();
         // AB#8492: validate a CK model draft without importing it (Models/ValidateCk, MCP validate_ck_model)
         builder.Services.AddTransient<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation.ICkModelDraftValidator, Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation.CkModelDraftValidator>();
+        // AB#10950: the CK import pre-checks of Models/ImportCk|ImportFromCatalog[Batch], also answered on the bus for the
+        // bot service's import methods (CkImportPreCheckConsumer). ModelsController builds its own instance from the same
+        // dependencies; this registration serves the consumer.
+        builder.Services.AddTransient<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkImport.ICkImportPreCheckService>(sp =>
+            new Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkImport.CkImportPreCheckService(
+                sp.GetRequiredService<Meshmakers.Octo.ConstructionKit.Contracts.Services.ICatalogService>(),
+                sp.GetRequiredService<Meshmakers.Octo.ConstructionKit.Contracts.Serialization.ICkJsonSerializer>(),
+                sp.GetRequiredService<Meshmakers.Octo.ConstructionKit.Contracts.Serialization.ICkSerializer>(),
+                sp.GetRequiredService<Meshmakers.Octo.Common.DistributionEventHub.Services.IDistributedCacheService>(),
+                sp.GetRequiredService<Meshmakers.Octo.Runtime.Contracts.MongoDb.ISystemContext>(),
+                sp.GetRequiredService<ICkModelLibraryStatusService>(),
+                sp.GetRequiredService<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation.ICkModelDraftValidator>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkImport.CkImportPreCheckService>>()));
         // Validate a blueprint draft without installing it (blueprints/validate, MCP validate_blueprint)
         builder.Services.AddTransient<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintValidation.IBlueprintDraftValidationService, Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintValidation.BlueprintDraftValidationService>();
         // AB#6871: the tenant upgrade guard of blueprint apply and update (the engine's BlueprintService asks it).
