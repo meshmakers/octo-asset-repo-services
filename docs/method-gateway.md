@@ -107,11 +107,12 @@ an error does not null the whole `runtime` object.
 
 The method counterpart of the REST jobs endpoint's `[AllowParentTenantAdministration]` (bot-services): an administrator of a
 parent tenant P backs up, restores and exports/imports the archive data of a child tenant C through the CK methods and follows the
-operations through `runtime.operations`. **Mirror of the REST rule, no wider access.** The rule itself lives in octo-common-services
+operations through `runtime.operations`. For the bot methods it mirrors the REST rule; beyond them any CK v2 method can opt in
+per declaration (`authorization.allowParentTenantAdministration`). The rule itself lives in octo-common-services
 (`CkParentTenantAdministrationMethods`, `CkMethodCallerTenantRule.EvaluateAsync`, `octo-common-services/docs/method-pipeline.md`); this service has three
 pieces:
 
-- **Gateway** (`CkMethodGateway`, step 0): reads the method's definition from C's CK cache first (AB#10955), then
+- **Gateway** (`CkMethodGateway`, step 0): reads the method's definition from C's CK cache first, then
   `CkMethodCallerTenantCheck.CheckAsync` with that definition and the registered `ITenantHierarchyReader`. A **user** token of P
   passes for a method that **opts in** - its CK v2 declaration `authorization.allowParentTenantAdministration: true`, or during the
   transition the closed list (`System.Bot/TenantRepository.Dump-1`, `Restore-1`, `ExportArchiveData-1`, `ImportArchiveData-1`) -
@@ -124,8 +125,7 @@ pieces:
   `anyTenantCaller: true` admits any user of C with `octo_api` and the declared scopes, never a service token or P's user. The
   gateway's pre-check does not count the grant; the host that executes it does (`octo.tenant_auth.decisions`, `transport=method`).
   The bus host in bot-services re-checks the forwarded token with the same rule (`ValidateForRequestAsync`, definition from its own
-  CK cache) including the tenant generation of P. Tests: `ParentTenantAdministrationGatewayTests` (closed list and keys, abuse cases
-  of AB#10955).
+  CK cache) including the tenant generation of P. Tests: `ParentTenantAdministrationGatewayTests` (closed list and keys, abuse cases).
 - **`runtime.operations`** (`CkMethodOperationReader`): a user token issued for another tenant than the route reads only on the
   parent path: role `TenantManagement` **and** a registered child; then only records of the closed list
   (`CkMethodOperationQuery.MethodIds`, and the page is filtered again in the reader in case a store ignores the set), with the

@@ -134,7 +134,7 @@ internal sealed class CkMethodGateway(
         // whether the method or the target exists, whether its roles fit or whether its parameters are valid. Same rule and
         // answer as the in-process transport's filter (AB#8711), independent of the HTTP tenant gate's mode. AB#8986: a user
         // token of a parent tenant passes for the closed method list (CkParentTenantAdministrationMethods) on a registered
-        // child tenant; the roles and every later step are judged as for any caller. AB#10955: the method opts in through
+        // child tenant; the roles and every later step are judged as for any caller. The method opts in through
         // its CK definition (authorization.allowParentTenantAdministration) or, during the transition, the closed list, so
         // the definition is read from the call tenant's CK cache first. Reading it changes no answer: an unknown method
         // does not opt in, and the refusal of the tenant check is the same whether the method exists or not.
@@ -153,7 +153,7 @@ internal sealed class CkMethodGateway(
         }
 
         // 1. authorize. Nothing about the target has been read; the answer depends on the method and the caller only.
-        // The evaluator gets the call context (AB#10955): a parent's user token passes only an opted-in method with a
+        // The evaluator gets the call context: a parent's user token passes only an opted-in method with a
         // declared role, and anyTenantCaller only for a user of the call tenant.
         var decision = definition == null
             ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)

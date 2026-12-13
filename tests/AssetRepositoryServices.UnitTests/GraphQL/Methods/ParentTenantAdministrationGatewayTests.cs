@@ -63,7 +63,7 @@ public class ParentTenantAdministrationGatewayTests
         };
     }
 
-    /// <summary>AB#10955: a source that returns the given authorization, or no definition at all.</summary>
+    /// <summary>A source that returns the given authorization, or no definition at all.</summary>
     private sealed class KeyedSource(CkMethodAuthorizationDto? authorization, bool known = true)
         : ICkMethodAuthorizationDefinitionSource
     {
@@ -165,7 +165,7 @@ public class ParentTenantAdministrationGatewayTests
         Assert.Empty(_dispatched);
     }
 
-    // ---------------------------------------------------------------- AB#10955: the CK keys
+    // ---------------------------------------------------------------- the CK keys
 
     private const string KeyMethod = "Test.Admin/Estate.Administer-1";
 
