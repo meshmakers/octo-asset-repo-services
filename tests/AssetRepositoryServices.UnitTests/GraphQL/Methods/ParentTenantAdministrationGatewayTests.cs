@@ -54,6 +54,13 @@ public class ParentTenantAdministrationGatewayTests
                  string.Equals(tenantId, Grandchild, StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>A hierarchy reader whose lookup fails.</summary>
+    private sealed class ThrowingHierarchy : ITenantHierarchyReader
+    {
+        public Task<bool> IsChildTenantAsync(string parentTenantId, string tenantId) =>
+            throw new InvalidOperationException("hierarchy store unavailable");
+    }
+
     private sealed class Source : ICkMethodAuthorizationDefinitionSource
     {
         public CkMethodDto? Find(string tenantId, string ckTypeId, string qualifiedMethodId) => new()
@@ -283,5 +290,51 @@ public class ParentTenantAdministrationGatewayTests
         Assert.False(response.Success, because);
         Assert.Equal(expectedReason, response.Error!.Parameters[CkMethodErrorParameters.Reason]);
         Assert.Empty(_dispatched);
+    }
+
+    // ---------------------------------------------------------------- sibling, failing lookup, combined keys
+
+    public static TheoryData<string, bool> SiblingAndFailingLookup() => new()
+    {
+        // because, failing hierarchy lookup
+        { "sibling: a child tenant calls its sibling", false },
+        { "the hierarchy lookup throws", true }
+    };
+
+    [Theory]
+    [MemberData(nameof(SiblingAndFailingLookup))]
+    public async Task Key_SiblingOrFailingLookup_IsRefused_AndReadsAndDispatchesNothing(string because, bool throwing)
+    {
+        ITenantHierarchyReader hierarchy = throwing ? new ThrowingHierarchy() : new Hierarchy();
+        var (token, callTenant) = throwing ? (Token(Parent), Child) : (Token(Child), Sibling);
+
+        var response = await InvokeAsync(Gateway(hierarchy, new KeyedSource(ParentKey())), token, callTenant, KeyMethod);
+
+        Assert.False(response.Success, because);
+        Assert.Equal(CkMethodErrorCodes.MethodForbidden, response.Error!.Code);
+        Assert.Equal(CkMethodAuthorizationErrors.ReasonNotAuthorized, response.Error.Parameters[CkMethodErrorParameters.Reason]);
+        Assert.Empty(_dispatched);
+        Assert.Equal(0, _targetReads);
+    }
+
+    [Fact]
+    public async Task BothKeys_RoleLessUserOfTheParent_IsRefused_AndReadsAndDispatchesNothing()
+    {
+        // The compiler refuses this combination; a definition that carries both anyway must not let anyTenantCaller replace
+        // the role check for a token of another tenant.
+        var both = new CkMethodAuthorizationDto
+        {
+            Roles = [CkParentTenantAdministrationMethods.RequiredRole],
+            AllowParentTenantAdministration = true,
+            AnyTenantCaller = true
+        };
+
+        var response = await InvokeAsync(Gateway(new Hierarchy(), new KeyedSource(both)), Token(Parent, role: false), Child,
+            KeyMethod);
+
+        Assert.False(response.Success);
+        Assert.Equal(CkMethodErrorCodes.MethodForbidden, response.Error!.Code);
+        Assert.Empty(_dispatched);
+        Assert.Equal(0, _targetReads);
     }
 }
