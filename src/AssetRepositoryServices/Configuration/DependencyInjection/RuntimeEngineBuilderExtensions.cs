@@ -433,10 +433,13 @@ public static class RuntimeEngineBuilderExtensions
             c.AddCommandClient<ImportRtCommandRequest>(QueueNames.ImportRtCommand);
             c.AddCommandClient<ImportCkCommandRequest>(QueueNames.ImportCkCommand);
             c.AddCommandClient<ImportCkBatchCommandRequest>(QueueNames.ImportCkBatchCommand);
-            // AB#10950: the bot service's CK import methods ask for the REST pre-checks. Shared topology: a new command
-            // name (no classic queue to migrate); safe under competing consumers (no state between messages).
+            // AB#10950: the bot service's CK import methods ask for the REST pre-checks. Shared topology, safe under
+            // competing consumers (no state between messages). MigratesLegacyCommand: the bot sends with the static
+            // AddCommandClient, i.e. to the classic address {prefix}-{commandName} (a non-durable exchange); without it
+            // this consumer declared a durable exchange of that name and every request failed with PRECONDITION_FAILED
+            // (found on the lane stack). With it the consumer serves the classic sender address through the bridge.
             c.AddCommandConsumer<CkImportPreCheckConsumer, CkImportPreCheckRequest>(QueueNames.CkImportPreCheckCommand,
-                new Meshmakers.Octo.Common.DistributionEventHub.Services.CommandConsumerOptions());
+                CkImportPreCheckConsumer.EndpointOptions);
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PosUpdateTenant>();
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PreDeleteTenant>();
             // AB#7026: the dispatcher of the method resolver learns the live handlers from their announcements.

@@ -198,7 +198,8 @@ writes into the cache on a refusal; an unreadable model file still throws `Inval
   name, model ids, empty upload) and the `forceBreakingUpdate` policy check stay in the controller. The existing
   `ModelsController*` tests run through the service unchanged.
 - **Bus**: `Consumers/CkImportPreCheckConsumer` answers `CkImportPreCheckRequest` on `QueueNames.CkImportPreCheckCommand`
-  (shared topology, safe under competing consumers) for `System.Bot/TenantRepository.ImportCk-1` and `ImportFromCatalog-1`.
+  (shared topology with `MigratesLegacyCommand`: the bot sends with the static `AddCommandClient` to the classic address; safe
+  under competing consumers) for `System.Bot/TenantRepository.ImportCk-1` and `ImportFromCatalog-1`.
   A file check reads the staged upload with the request's tenant only (a key of another tenant is not found), refuses
   more than `MaxStagedUploadBytes` (30,000,000 bytes, the REST body limit of `ImportCk`) and never deletes the staged
   key (the bot does). One catalog model runs the checks of `ImportFromCatalog`, several those of `ImportFromCatalogBatch`.

@@ -29,6 +29,14 @@ internal sealed class CkImportPreCheckConsumer(
     ILogger<CkImportPreCheckConsumer> logger) : IDistributedConsumer<CkImportPreCheckRequest>
 {
     /// <summary>
+    ///     Endpoint options of this consumer. The bot service sends with the static <c>AddCommandClient</c> to the
+    ///     classic address, so the shared consumer must serve that address
+    ///     (<see cref="CommandConsumerOptions.MigratesLegacyCommand" />); as a plain shared consumer it declared a
+    ///     durable exchange of the same name and every request failed with PRECONDITION_FAILED.
+    /// </summary>
+    internal static readonly CommandConsumerOptions EndpointOptions = new() { MigratesLegacyCommand = true };
+
+    /// <summary>
     ///     Largest staged CK upload judged: the request body limit of <c>Models/ImportCk</c> (Kestrel's default, the
     ///     endpoint sets none), so the method accepts no bigger model file than REST does.
     /// </summary>

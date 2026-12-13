@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AB#10950 Fix: the CK import pre-check consumer serves the classic command address the bot sends to
+  (`MigratesLegacyCommand`); as a plain shared consumer it declared a durable exchange of that name and every request of the
+  bot's import methods failed with `PRECONDITION_FAILED`. Found on the lane stack.
 - **AB#10950** - the bus pre-check answers `CK_UPGRADE_BLOCKED` with `UpdateSet` and every blocker in structured form
   (`Blockers`, the members of the REST refusal's `blockers`).
 - **AB#10950** - the bus pre-check answers `CK_MODEL_COMPILE_FAILED` with `FileName` and every compile finding in

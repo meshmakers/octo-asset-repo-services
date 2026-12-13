@@ -58,6 +58,18 @@ public class CkImportPreCheckConsumerTests
     }
 
     [Fact]
+    public void ConsumerEndpoint_ServesTheClassicSenderAddressOfTheBot()
+    {
+        // The bot sends with the static AddCommandClient (classic address, non-durable exchange). A plain shared
+        // consumer declared a durable exchange of the same name and every request failed with PRECONDITION_FAILED
+        // on the lane stack; the shared consumer must bridge the classic address.
+        var options = CkImportPreCheckConsumer.EndpointOptions;
+
+        options.MigratesLegacyCommand.Should().BeTrue();
+        options.ExclusiveByDesignReason.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Catalog_OneModel_IsAcceptedWithTheKeyOfTheJudgedModel()
     {
         SetupCatalogModel("Basic-2.0.0");
