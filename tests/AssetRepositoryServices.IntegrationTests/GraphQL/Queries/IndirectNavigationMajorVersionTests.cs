@@ -58,6 +58,7 @@ public class IndirectNavigationMajorVersionTests
     {
         var origin = await CreateTreeAndPickOriginAsync(direction);
         var walked = await WalkDirectAsync(origin, direction);
+        walked.Should().HaveCount(direction == "INBOUND" ? 6 : 2, "the walk must see the tree it was built for");
 
         var firstPage = await QueryAsync(form, origin, direction, TreeNode, "first: 1", "totalCount items { rtId }");
         var secondPage = await QueryAsync(form, origin, direction, TreeNode,
@@ -75,6 +76,7 @@ public class IndirectNavigationMajorVersionTests
     {
         var origin = await CreateTreeAndPickOriginAsync(direction);
         var walked = await WalkDirectAsync(origin, direction);
+        walked.Should().HaveCount(direction == "INBOUND" ? 6 : 2, "the walk must see the tree it was built for");
 
         var countOnly = await QueryAsync(form, origin, direction, TreeNode, "", "totalCount");
         var firstZero = await QueryAsync(form, origin, direction, TreeNode, "first: 0", "totalCount");
