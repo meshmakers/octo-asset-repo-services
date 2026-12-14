@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- AB#10950 Fix: the CK import pre-check consumer serves the classic command address the bot sends to
+  (`MigratesLegacyCommand`); as a plain shared consumer it declared a durable exchange of that name and every request of the
+  bot's import methods failed with `PRECONDITION_FAILED`. Found on the lane stack.
+- **AB#10950** - the bus pre-check answers `CK_UPGRADE_BLOCKED` with `UpdateSet` and every blocker in structured form
+  (`Blockers`, the members of the REST refusal's `blockers`).
+- **AB#10950** - the bus pre-check answers `CK_MODEL_COMPILE_FAILED` with `FileName` and every compile finding in
+  structured form (`CompileErrors` / `CompileWarnings`, the members of the REST refusal's `errors`/`warnings`).
+- **AB#10950** - the pre-checks of `models/ImportCk`, `ImportFromCatalog` and `ImportFromCatalogBatch` moved into one
+  service (`ICkImportPreCheckService`); the REST answers are unchanged. New bus consumer `CkImportPreCheckConsumer` on
+  `octo::asset-repo::ck-import-pre-check` runs the same checks for the bot service's CK import methods and answers with
+  the cache keys of exactly the judged models, or a refusal code (`docs/ck-model-import.md`).
+- **AB#10955** - CK method gateway: the method's definition is read from the call tenant's CK cache before the caller-tenant
+  check, which takes it (`CkMethodCallerTenantCheck.CheckAsync` with the definition): a method opts in to parent-tenant
+  administration through `authorization.allowParentTenantAdministration` (or the transitional closed list). The evaluator gets
+  the call context: a parent's user token passes only with a declared role; `anyTenantCaller` admits users of the call tenant
+  without a role. Refusals are unchanged for every method without the keys. The gateway writes the parent-tenant grant line
+  only for an actual grant, after the scope and role checks. A refused user token of another tenant on an opted-in method
+  answers `not-authorized` (the answer of a missing right, from common-services), so the response does not reveal whether the
+  target is a child. Docs: `docs/method-gateway.md`.
+
+- **AB#10765** - CK model draft check (`models/ValidateCk`, source path of `ImportCk`): a `.yml` file directly in an
+  element folder (`types/pump.yml`) is no longer reported as not read (177), because the CK compiler now reads `*.yml`
+  as well as `*.yaml` there. Subfolders, wrong folder names, other extension spellings (`.YAML`, `.YML`) and files at
+  the top of the folder are still reported.
+- **AB#10767** - dependencies: `Microsoft.Bcl.Cryptography` is pinned to 10.0.16 (GHSA-jhxf-6qff-p2jg); version 10.0.2
+  came in transitively through `Microsoft.IdentityModel.Tokens` and failed the restore audit (NU1903). No code change.
 - **AB#10746** - docs: `docs/runtime-query-guard.md` §Configuration names the octo-mesh chart values
   `services.assetRepository.runtimeQueryGuard.mode` / `.maxPageSize` that set the guard on a cluster. No code change.
 - **AB#3826** - an association field such as `children(ckTypeIds: [A, B])` that names several types now returns the

@@ -92,7 +92,10 @@ public sealed class CkModelDraftValidator(
     /// </summary>
     public const int FileNotReadNumber = 177;
 
-    /// <summary>The folders the compiler reads element files from: <c>*.yaml</c> directly inside, case-sensitive.</summary>
+    /// <summary>
+    ///     The folders the compiler reads element files from: <c>*.yaml</c> and <c>*.yml</c> directly inside,
+    ///     case-sensitive.
+    /// </summary>
     internal static readonly string[] ElementFolders =
         ["types", "records", "enums", "attributes", "associations", "interfaces"];
 
@@ -529,7 +532,7 @@ public sealed class CkModelDraftValidator(
 
     /// <summary>
     ///     The <c>.yaml</c>/<c>.yml</c> files of the zip that the compiler will not read. It reads
-    ///     <c>ckModel.yaml</c> and the files ending exactly in <c>.yaml</c> directly inside
+    ///     <c>ckModel.yaml</c> and the files ending exactly in <c>.yaml</c> or <c>.yml</c> directly inside
     ///     <see cref="ElementFolders" /> (folder names case-sensitive, as on the Linux server), and the migrations from
     ///     <c>migrations/</c>; everything else is skipped without a message. Not listed: files that are no YAML
     ///     (CHANGELOG.md, caches), everything below <c>migrations/</c>, and a compiled model at the top of the folder
@@ -610,9 +613,11 @@ public sealed class CkModelDraftValidator(
                 return $"subfolders of {folder}/ are not read; move it to '{target}'";
             }
 
-            return Path.GetExtension(fileName) == ".yaml"
+            // The compiler lists '*.yaml' and '*.yml'; on the Linux server that match is case-sensitive.
+            var extension = Path.GetExtension(fileName);
+            return extension is ".yaml" or ".yml"
                 ? null
-                : $"only files ending in .yaml are read; rename it to '{target}'";
+                : $"only files ending in .yaml or .yml are read; rename it to '{target}'";
         }
 
         var known = ElementFolders.Append("migrations")

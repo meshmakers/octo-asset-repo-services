@@ -242,7 +242,7 @@ public class ModelsControllerImportCkSourceTests
         A.CallTo(() => _compiler.CompileInMemoryAsync(A<string>._, A<OperationResult>._))
             .Returns(new CkCompiledModelRoot { ModelId = new CkModelId("Demo-1.0.0") });
 
-        var result = await _controller.ImportCk(Upload(Zip(("ckModel.yaml", CkModelYaml), ("types/pump.yml", PumpType))));
+        var result = await _controller.ImportCk(Upload(Zip(("ckModel.yaml", CkModelYaml), ("types/sub/pump.yaml", PumpType))));
 
         var refused = result.Should().BeOfType<ObjectResult>().Subject;
         refused.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
@@ -252,7 +252,7 @@ public class ModelsControllerImportCkSourceTests
             .Subject.ToList();
         errors.Select(e => e.MessageNumber).Should().BeEquivalentTo(
             [CkModelDraftValidator.FileNotReadNumber, CkModelDraftValidator.DeclaresNoElementsNumber]);
-        problem.Detail.Should().Contain("types/pump.yml");
+        problem.Detail.Should().Contain("types/sub/pump.yaml");
 
         NothingWasCachedOrQueued();
         _judged.Should().BeEmpty();

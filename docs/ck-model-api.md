@@ -75,17 +75,17 @@ Code: `Services/CkModelValidation/CkModelDraftValidator` (registered transient i
   `referencedModelId`, `installedModelId`) and 146 `CkModelDependencyNotResolvable` (`modelId`, `detail`) from the engine, besides
   91 and 126. An unknown dependency of a **source** draft is message 1 (no `file`: the compiler names the draft folder itself) plus
   146 with `detail` only (asset repository, `IsDependencyResolutionFailure`; the model id is not known before the compile).
-- **No empty model.** The compiler reads `ckModel.yaml`, the files ending exactly in `.yaml` directly in `types/`,
+- **No empty model.** The compiler reads `ckModel.yaml`, the files ending exactly in `.yaml` or `.yml` directly in `types/`,
   `records/`, `enums/`, `attributes/`, `associations/` and `interfaces/` (folder names case-sensitive) and `migrations/`; it skips
   every other file without a word. So a source draft whose element files are misplaced used to compile to an empty model, pass
   `ValidateCk` and be imported. Two errors close that gap, for `ValidateCk` and for the source path of `ImportCk` alike:
   - **177 `CkModelDraftFileNotRead`** (`file`, `detail`) for every `.yaml`/`.yml` file inside the `ConstructionKit/` folder that the
-    compiler skips: a `.yml` or `.YAML` file, a file in a subfolder of an element folder, a folder spelled otherwise (`Types/`) or
+    compiler skips: a file with another extension spelling (`.YAML`, `.YML`), a file in a subfolder of an element folder, a folder spelled otherwise (`Types/`) or
     unknown (`type/`), a file at the top of the folder. `detail` says where it belongs (`rename it to 'types/room.yaml'`).
     Not flagged: files that are no YAML (`CHANGELOG.md`, caches), everything below `migrations/`, archiver metadata (the
     `__MACOSX/` folder and AppleDouble `._*` files of the macOS Finder's "Compress"), and a compiled model at the
     **top** of the folder (`ck-*.yaml`, `ck-*.yml`; some builds write their output there, e.g. octo-communication-sdk). The
-    exemption holds only at the top: `types/ck-room.yml` or `types/sub/ck-room.yaml` are flagged.
+    exemption holds only at the top: `types/ck-room.YML` or `types/sub/ck-room.yaml` are flagged.
   - **176 `CkModelDraftDeclaresNoElements`** (`modelId`, `detail`) when the compiled model has no type, record, enum or interface
     (attributes and association roles alone are no model). `detail` lists up to 10 YAML files that were not read, also those outside
     the folder of `ckModel.yaml` (e.g. `types/room.yaml` next to `ConstructionKit/ckModel.yaml` in one zip). A model with only enums,

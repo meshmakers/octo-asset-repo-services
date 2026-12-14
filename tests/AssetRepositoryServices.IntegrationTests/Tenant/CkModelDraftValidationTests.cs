@@ -348,17 +348,18 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
     {
         await WithTenantAsync("ckv-empty", TestContext.Current.CancellationToken, async (tenantId, sut, ct) =>
         {
-            // The real compiler reads only *.yaml directly in types/ etc.: this draft compiles to a model without types.
+            // The real compiler reads only *.yaml and *.yml directly in types/ etc.: a type file in a subfolder is not
+            // read, so this draft compiles to a model without types.
             var draft = SourceZip(("ConstructionKit/ckModel.yaml", CkModelYaml),
                 ("ConstructionKit/attributes/attributes.yaml", AttributesYaml),
-                ("ConstructionKit/types/pump.yml", PumpYaml("FlowRate"))).ToArray();
+                ("ConstructionKit/types/sub/pump.yaml", PumpYaml("FlowRate"))).ToArray();
 
             var validation = await sut.ValidateAsync(tenantId, new MemoryStream(draft), "draft.zip", "application/zip", ct);
             AssertNoServerPath(validation);
 
             validation.IsValid.Should().BeFalse();
             validation.Errors.Should().ContainSingle(e =>
-                e.MessageNumber == CkModelDraftValidator.FileNotReadNumber && e.File == "types/pump.yml");
+                e.MessageNumber == CkModelDraftValidator.FileNotReadNumber && e.File == "types/sub/pump.yaml");
             validation.Errors.Should().ContainSingle(e =>
                 e.MessageNumber == CkModelDraftValidator.DeclaresNoElementsNumber &&
                 e.Message.Contains("DraftValidation-1.0.0") && e.Message.Contains("declares no type"));
@@ -386,7 +387,6 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
     ///     discovery changes, this test fails instead of 177 refusing a draft that compiles.
     /// </summary>
     [Theory(Timeout = TestTimeoutMs)]
-    [InlineData("types/pump.yml")]
     [InlineData("types/sub/pump.yaml")]
     [InlineData("Types/pump.yaml")]
     [InlineData("pump.yaml")]
@@ -429,6 +429,63 @@ public class CkModelDraftValidationTests(BlueprintUpdateFlowFixture fixture)
                 Directory.Delete(sourceRoot, recursive: true);
             }
         }
+    }
+
+    /// <summary>
+    ///     The other half of the pin: a type file the compiler reads (<c>.yaml</c> or <c>.yml</c> directly in
+    ///     <c>types/</c>) gets no 177, and the compiler really reads it.
+    /// </summary>
+    [Theory(Timeout = TestTimeoutMs)]
+    [InlineData("types/pump.yaml")]
+    [InlineData("types/pump.yml")]
+    public async Task APlacementWithout177_IsReallyReadByTheCompiler(string path)
+    {
+        var sourceRoot = Path.Combine(Path.GetTempPath(), $"ckv-discovery-{Guid.NewGuid():N}");
+        try
+        {
+            foreach (var (file, content) in new[]
+                     {
+                         ("ckModel.yaml", CkModelYaml), ("attributes/attributes.yaml", AttributesYaml),
+                         (path, PumpYaml("FlowRate"))
+                     })
+            {
+                var target = Path.Combine(sourceRoot, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await File.WriteAllTextAsync(target, content, TestContext.Current.CancellationToken);
+            }
+
+            var compiled = await fixture.GetService<ICompilerService>()
+                .CompileInMemoryAsync(sourceRoot, new OperationResult());
+
+            CkModelDraftValidator.UnreadReason(path).Should().BeNull();
+            (compiled.Types ?? []).Should().Contain(t => t.TypeId.Name == "Pump",
+                $"177 does not report '{path}', so the compiler must read it");
+        }
+        finally
+        {
+            if (Directory.Exists(sourceRoot))
+            {
+                Directory.Delete(sourceRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact(Timeout = TestTimeoutMs)]
+    public async Task ADraftWithAYmlTypeFile_IsValid()
+    {
+        await WithTenantAsync("ckv-yml", TestContext.Current.CancellationToken, async (tenantId, sut, ct) =>
+        {
+            var draft = SourceZip(("ConstructionKit/ckModel.yaml", CkModelYaml),
+                ("ConstructionKit/attributes/attributes.yaml", AttributesYaml),
+                ("ConstructionKit/types/pump.yml", PumpYaml("FlowRate"))).ToArray();
+
+            var validation = await sut.ValidateAsync(tenantId, new MemoryStream(draft), "draft.zip", "application/zip", ct);
+            AssertNoServerPath(validation);
+
+            validation.Errors.Should().BeEmpty();
+            validation.IsValid.Should().BeTrue();
+            validation.ModelId.Should().Be("DraftValidation-1.0.0");
+        });
     }
 
     private static bool IsCaseSensitive(string folder) =>
