@@ -121,7 +121,7 @@ internal static class ConnectionUtils
     }
 
     /// <summary>
-    ///     AB#10753: the connection of one parent's page of a nested association connection (navigations, generic
+    ///     The connection of one parent's page of a nested association connection (navigations, generic
     ///     <c>targets</c> and <c>definitions</c>). A list pages these connections with one <c>after</c> cursor shared by
     ///     every parent, so a parent with fewer items than the cursor is asked for a page past its end; the repository
     ///     returns no item for it. That page is empty - no edges, the parent's <paramref name="totalCount" />, no cursors,

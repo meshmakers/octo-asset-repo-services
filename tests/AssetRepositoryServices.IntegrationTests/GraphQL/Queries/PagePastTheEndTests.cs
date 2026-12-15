@@ -8,7 +8,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#10753: a client pages the nested association connections of a list with one <c>after</c> cursor shared by
+///     A client pages the nested association connections of a list with one <c>after</c> cursor shared by
 ///     every parent. A parent with fewer associations than the cursor gets an empty page - no item, its own
 ///     <c>totalCount</c>, neither a previous nor a next page - instead of a null connection with <c>INCOMPLETE_SLICE</c>;
 ///     a parent with more associations gets the items after the cursor. Every nested association form is covered: the
@@ -51,7 +51,7 @@ public class PagePastTheEndTests
         totals.Values.Should().Contain(0, $"{form}: the test data has a parent without associations");
         // Cursor 0: the larger parent gets the items after it, the parent without associations an empty page.
         // Cursors at and past the largest total: the page is past the end of a parent with associations
-        // (total > 0 and <= the cursor), which failed with INCOMPLETE_SLICE before AB#10753.
+        // (total > 0 and <= the cursor), which failed with INCOMPLETE_SLICE.
         foreach (var afterOffset in new[] { 0, largest, largest + 2 })
         {
 
@@ -95,8 +95,8 @@ public class PagePastTheEndTests
     public async Task TopLevelPage_PastTheEnd_StillAnswersIncompleteSlice(string form)
     {
         // The documented out-of-range signal of the top-level connections (CkQuery, the runtime entities of
-        // RuntimeModelQuery, the rows of RtQueryDtoType): list views reset to page 1 on INCOMPLETE_SLICE
-        // (AB#4689, AB#8801, AB#8804). AB#10753 changes only the nested connections.
+        // RuntimeModelQuery, the rows of RtQueryDtoType): list views reset to page 1 on INCOMPLETE_SLICE.
+        // Only the nested connections change.
         await WithTopLevelQueryAsync(form, async queryOf =>
         {
             var (totalResult, totalAnswer) = await QueryConnectionAsync(queryOf("first: 1", "totalCount"));

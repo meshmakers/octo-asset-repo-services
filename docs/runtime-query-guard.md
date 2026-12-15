@@ -92,7 +92,7 @@ values the item selection reports for the same `first`, `after`, `last` and `bef
 (`ConnectionUtils.ToCountOnlyOctoConnection`). Two exceptions, both kept on purpose: `after` without
 `first` is answered here, while the item selection of a navigation refuses it (`PagingNeeded`, or `ASSET1007` in
 `Enforce` because items without `first` are unbounded) - a selection that loads nothing has nothing to page. An
-`after` cursor at or past an origin's total answers an empty page in both selections (AB#10753, see "How to page and
+`after` cursor at or past an origin's total answers an empty page in both selections (see "How to page and
 count"). For the direct navigations the
 count runs on the server as described next; for an indirect navigation the engine still walks the association graph
 and matches every target with its filters, but reduces each matched target to its `_id` inside the lookup
@@ -237,7 +237,7 @@ the ASSET error family until a coded error contract exists; it moves there then.
 ## How to page and count
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
-- A page past the end (AB#10753), two rules:
+- A page past the end, two rules:
   - **Nested** association connections (navigations such as `children`, generic `associations`/`targets`, direct and
     indirect, and `definitions`): a list pages them with one `after` cursor shared by every parent, so a parent with
     fewer items than the cursor gets an **empty page**: `items` empty, its own `totalCount`, `hasNextPage` and

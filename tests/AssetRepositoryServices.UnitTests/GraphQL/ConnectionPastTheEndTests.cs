@@ -9,7 +9,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     AB#10753: a list pages the nested association connections of its items with one <c>after</c> cursor shared by
+///     A list pages the nested association connections of its items with one <c>after</c> cursor shared by
 ///     every parent, so a parent with fewer items than the cursor is asked for a page past its end. That nested page is
 ///     empty - its total, no cursors, neither a previous nor a next page - instead of <c>INCOMPLETE_SLICE</c>
 ///     (<see cref="ConnectionUtils.ToNestedOctoConnection{TSource,TParent}" />). A top-level page past the end still
@@ -97,7 +97,7 @@ public class ConnectionPastTheEndTests
     public void TopLevelPage_PastTheEnd_StillFailsWithIncompleteSlice(int total, int afterOffset)
     {
         // The documented out-of-range signal of the top-level connections (CkQuery, runtimeEntities, rows, stream
-        // data rows): list views reset to page 1 on INCOMPLETE_SLICE (AB#4689, AB#8801, AB#8804).
+        // data rows): list views reset to page 1 on INCOMPLETE_SLICE.
         var context = Context(3, ConnectionUtils.OffsetToCursor(afterOffset));
 
         var act = () => ConnectionUtils.ToOctoConnection(new List<string>(), context, context.GetOffset()!.Value,
