@@ -91,9 +91,9 @@ arguments, because the cursors are offsets: `hasNextPage`, `hasPreviousPage`, `s
 values the item selection reports for the same `first`, `after`, `last` and `before`
 (`ConnectionUtils.ToCountOnlyOctoConnection`). Two exceptions, both kept on purpose: `after` without
 `first` is answered here, while the item selection of a navigation refuses it (`PagingNeeded`, or `ASSET1007` in
-`Enforce` because items without `first` are unbounded) - a selection that loads nothing has nothing to page; and an
-`after` cursor at or past an origin's total answers an empty page here (no cursors, `hasNextPage` and
-`hasPreviousPage` false), while the item selection fails with `INCOMPLETE_SLICE`. For the direct navigations the
+`Enforce` because items without `first` are unbounded) - a selection that loads nothing has nothing to page. An
+`after` cursor at or past an origin's total answers an empty page in both selections (AB#10753, see "How to page and
+count"). For the direct navigations the
 count runs on the server as described next; for an indirect navigation the engine still walks the association graph
 and matches every target with its filters, but reduces each matched target to its `_id` inside the lookup
 (`MultipleOriginIndirectAssociationsRtQuery`, `take: 0`), so no target document is grouped or returned.
@@ -237,6 +237,17 @@ the ASSET error family until a coded error contract exists; it moves there then.
 ## How to page and count
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
+- A page past the end (AB#10753), two rules:
+  - **Nested** association connections (navigations such as `children`, generic `associations`/`targets`, direct and
+    indirect, and `definitions`): a list pages them with one `after` cursor shared by every parent, so a parent with
+    fewer items than the cursor gets an **empty page**: `items` empty, its own `totalCount`, `hasNextPage` and
+    `hasPreviousPage` false, `startCursor`/`endCursor` null - as a parent without items, and as the count-only form
+    answers (`ConnectionUtils.ToNestedOctoConnection`). The other parents get the items after the cursor.
+  - **Top-level** connections (`constructionKit` lists, `runtimeEntities` and the typed entity lists, the `rows` of
+    persisted and transient queries, stream data `rows`): a page out of range fails with `INCOMPLETE_SLICE`
+    (`extensions.codes`). It is the documented out-of-range signal: the list views of the frontend libraries return to
+    page 1 on it.
+  - A slice that misses items inside the total fails with `INCOMPLETE_SLICE` in both.
 - Count: on an entity connection (top-level or nested) select only `totalCount` and/or `pageInfo` (no
   `items`/`edges`/`nodes`, no `aggregation`/`fieldAggregations`); the same on the `rows` of a persisted or transient
   query and on `definitions`.
@@ -256,6 +267,8 @@ the ASSET error family until a coded error contract exists; it moves there then.
   (`Car.children` to-many, `VehicleReading.parent` to-one, generic targets/definitions, and a test that every
   connection of entities inside an entity in the real schema is wrapped; indirect count-only forms,
   aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
+- Page past the end: unit `ConnectionPastTheEndTests`, integration `PagePastTheEndTests` (every nested form with a
+  shared cursor; top-level forms still `INCOMPLETE_SLICE`).
 - Count-only forms: `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
   navigations, `pageInfo` equal to the item selection), `TopLevelCountOnlyPageInfoTests` (top-level `pageInfo` counted on
   the server, equal to the item selection; key lookups with more keys than the limit take the count-only form); engine-mongodb `IndirectAssociationCountOnlyTests`.

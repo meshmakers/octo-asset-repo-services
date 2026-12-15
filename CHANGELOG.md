@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- AB#10753 Fix: a nested association connection whose `after` cursor lies at or past a parent's total answers an empty
+  page for that parent (`items` empty, its own `totalCount`, `hasNextPage`/`hasPreviousPage` false, cursors null), as a
+  parent without items and as the count-only form, instead of a null connection with `INCOMPLETE_SLICE`. A list that
+  pages the nested connections of its items with one shared cursor failed for every smaller parent. Affected and fixed:
+  `RtEntityGenericAssociationType` `definitions` and `targets` (direct and `includeIndirect`), `RtEntityAssociationType`
+  (typed navigations such as `children`), `RtEntityDtoType` typed association fields and generic `associations` of a
+  typed entity (direct and indirect) - all through `ConnectionUtils.ToNestedOctoConnection`. Unchanged on purpose:
+  top-level connections (`CkQuery` lists, `CkModelDtoType` lists, `runtimeEntities` and typed entity lists, `rows` of
+  persisted and transient queries incl. grouping aggregations, stream data `rows`) keep answering a page out of range
+  with `INCOMPLETE_SLICE`, the signal the frontend list views reset to page 1 on; a slice that misses items inside the
+  total still fails everywhere. Docs: `docs/runtime-query-guard.md` "How to page and count".
 - AB#10950 Fix: the CK import pre-check consumer serves the classic command address the bot sends to
   (`MigratesLegacyCommand`); as a plain shared consumer it declared a durable exchange of that name and every request of the
   bot's import methods failed with `PRECONDITION_FAILED`. Found on the lane stack.

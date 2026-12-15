@@ -120,6 +120,47 @@ internal static class ConnectionUtils
         };
     }
 
+    /// <summary>
+    ///     AB#10753: the connection of one parent's page of a nested association connection (navigations, generic
+    ///     <c>targets</c> and <c>definitions</c>). A list pages these connections with one <c>after</c> cursor shared by
+    ///     every parent, so a parent with fewer items than the cursor is asked for a page past its end; the repository
+    ///     returns no item for it. That page is empty - no edges, the parent's <paramref name="totalCount" />, no cursors,
+    ///     neither a previous nor a next page, as for a parent without items and as the count-only form answers - instead
+    ///     of failing the slice check (<c>INCOMPLETE_SLICE</c>), which would null the connection of that parent.
+    ///     Everything else is <see cref="ToOctoConnection{TSource,TParent}(IEnumerable{TSource},IResolveConnectionContext{TParent},int,int,AggregationResult?,IEnumerable{FieldAggregationResult}?,bool)" />:
+    ///     a slice that misses items inside the total still fails. Top-level connections keep <c>INCOMPLETE_SLICE</c> for
+    ///     a page out of range; list views reset to page 1 on it.
+    /// </summary>
+    /// <param name="slice">The items the repository returned for the page.</param>
+    /// <param name="context">The connection context with the paging arguments.</param>
+    /// <param name="pageStart">The offset the page was loaded from (the <c>after</c> offset, 0 without it).</param>
+    /// <param name="totalCount">The parent's total.</param>
+    public static OctoConnection<TSource> ToNestedOctoConnection<TSource, TParent>(
+        IEnumerable<TSource> slice,
+        IResolveConnectionContext<TParent> context,
+        int pageStart,
+        int totalCount)
+    {
+        var sliceList = slice as IList<TSource> ?? slice.ToList();
+        if (sliceList.Count == 0 && pageStart >= totalCount)
+        {
+            return new OctoConnection<TSource>
+            {
+                Edges = new List<Edge<TSource>>(),
+                TotalCount = totalCount,
+                PageInfo = new PageInfo
+                {
+                    StartCursor = null,
+                    EndCursor = null,
+                    HasPreviousPage = false,
+                    HasNextPage = false
+                }
+            };
+        }
+
+        return ToOctoConnection(sliceList, context, totalCount > 0 ? pageStart : 0, totalCount);
+    }
+
     public static Connection<TSource> ToConnection<TSource, TParent>(
         IEnumerable<TSource> items,
         IResolveConnectionContext<TParent> context,
