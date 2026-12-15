@@ -478,10 +478,10 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             return dataLoaderResult.Then(resultSet => take == 0
                 ? ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, RtEntityDto>(ctx,
                     resultSet.TotalCount)
-                : ConnectionUtils.ToOctoConnection(
+                : ConnectionUtils.ToNestedOctoConnection(
                     resultSet.Items.Select(CreateRtEntityDto),
                     ctx,
-                    resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0,
+                    offset.GetValueOrDefault(0),
                     (int)resultSet.TotalCount));
         }
         catch (Exception e)
@@ -577,10 +577,10 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                 return dataLoaderResult.Then(resultSet => take == 0
                     ? ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, RtEntityDto>(arg,
                         resultSet.TotalCount)
-                    : ConnectionUtils.ToOctoConnection(
+                    : ConnectionUtils.ToNestedOctoConnection(
                         resultSet.Items.Select(CreateRtEntityDto),
                         arg,
-                        resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0,
+                        offset.GetValueOrDefault(0),
                         (int)resultSet.TotalCount));
             }
             else
@@ -610,10 +610,10 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                 return dataLoaderResult.Then(resultSet => take == 0
                     ? ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, RtEntityDto>(arg,
                         resultSet.TotalCount)
-                    : ConnectionUtils.ToOctoConnection(
+                    : ConnectionUtils.ToNestedOctoConnection(
                         resultSet.Items.Select(CreateRtEntityDto),
                         arg,
-                        resultSet.TotalCount > 0 ? offset.GetValueOrDefault(0) : 0,
+                        offset.GetValueOrDefault(0),
                         (int)resultSet.TotalCount));
             }
         }
