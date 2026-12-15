@@ -20,7 +20,8 @@ deleted, gets the bare `TenantException` with `IsTenantNotFound`. The tenant gat
 contract (404 for a caller of that tenant, 403 for any other caller) once it leaves the action; the controllers do not map
 it themselves. So the catch-all of every `ModelsController` action and of `LargeBinariesController.Get` lets it pass
 (`catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })`); before, they answered 500 with
-`InternalServerErrorDto`. `BlueprintsController` catches `PersistenceException` (the base of `TenantException`) before its
+`InternalServerErrorDto`. `Models/{modelName}/MigrationHistory` resolves the tenant before it reads the history, because
+the migration service answers an empty history (200) for a tenant it cannot find. `BlueprintsController` catches `PersistenceException` (the base of `TenantException`) before its
 catch-all and answers 400, unchanged. Known limitation: `Models/ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`
 do not resolve the tenant in this service; they enqueue a job, and a job for a missing tenant still fails with 500.
 Tests: `TenantNotFoundGatePipelineTests` (real gate and route constraint, real controllers).

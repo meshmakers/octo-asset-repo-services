@@ -14,7 +14,11 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Caches;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
+using Meshmakers.Octo.Communication.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.CkModelMigrations;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Services.Infrastructure;
@@ -56,7 +60,7 @@ public class TenantNotFoundGatePipelineTests
 
         var response = await host.PostGraphQlAsync(Deleted, Deleted);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, await host.DescribeAsync(response));
     }
 
     [Fact]
@@ -66,7 +70,7 @@ public class TenantNotFoundGatePipelineTests
 
         var response = await host.PostGraphQlAsync(Deleted, Other);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await host.DescribeAsync(response));
     }
 
     [Fact]
@@ -89,7 +93,7 @@ public class TenantNotFoundGatePipelineTests
 
         var response = await host.PostGraphQlAsync(Deleted, Other);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await host.DescribeAsync(response));
     }
 
     [Fact]
@@ -135,6 +139,12 @@ public class TenantNotFoundGatePipelineTests
         { "POST", "/{0}/v1/Models/ResolveDependenciesBatch" },
         { "POST", "/{0}/v1/Models/ResolveDependencies" },
         { "GET", "/{0}/v1/Models/LibraryStatus" },
+        { "POST", "/{0}/v1/Models/ImportCk" },
+        { "POST", "/{0}/v1/Models/ValidateCk" },
+        { "POST", "/{0}/v1/Models/ImportFromCatalog" },
+        { "POST", "/{0}/v1/Models/CheckUpgrade" },
+        { "POST", "/{0}/v1/Models/ImportFromCatalogBatch" },
+        { "GET", "/{0}/v1/Models/Model/MigrationHistory" },
         { "GET", "/{0}/v1/LargeBinaries?largeBinaryId=65a000000000000000000001" }
     };
 
@@ -146,7 +156,7 @@ public class TenantNotFoundGatePipelineTests
 
         var response = await host.SendRestAsync(method, route, Deleted, Deleted);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, await host.DescribeAsync(response));
     }
 
     [Theory]
@@ -157,7 +167,7 @@ public class TenantNotFoundGatePipelineTests
 
         var response = await host.SendRestAsync(method, route, Deleted, Other);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await host.DescribeAsync(response));
     }
 
     [Theory]
@@ -214,7 +224,9 @@ public class TenantNotFoundGatePipelineTests
             var claims = new List<Claim>
             {
                 new("client_id", "test-client"), new("sub", "user-1"),
-                new(InfrastructureCommon.ClaimScope, "octo_api")
+                new(InfrastructureCommon.ClaimScope, "octo_api"),
+                // The model-changing actions (ImportCk, ImportFromCatalog, ImportFromCatalogBatch) need this role.
+                new("role", CommonConstants.DataModelManagementRole)
             };
             if (Request.Headers.TryGetValue(TenantHeader, out var tenant) && tenant.Count > 0)
             {
@@ -242,6 +254,13 @@ public class TenantNotFoundGatePipelineTests
         }
 
         public Exception? LastUnhandled { get; private set; }
+
+        /// <summary>What the response was, for the failure message of an assertion.</summary>
+        public async Task<string> DescribeAsync(HttpResponseMessage response)
+        {
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            return $"the gate maps the not-found (body: {body}, unhandled: {LastUnhandled?.GetType().Name} {LastUnhandled?.Message})";
+        }
 
         /// <summary>The user context still resolves the tenant; the registry and the schema build no longer find it.</summary>
         public void TenantResolvesButSchemaBuildFindsItDeleted(string tenantId)
@@ -323,13 +342,58 @@ public class TenantNotFoundGatePipelineTests
                     await systemContext.FindTenantContextAsync(call.GetArgument<string>(0)!);
                     throw new InvalidOperationException("not reached in these tests");
                 });
+            // Like the real service: the upgrade guard resolves the tenant first (CheckUpgrade).
+            A.CallTo(() => libraryStatus.EvaluateExplicitUpgradeBlockersAsync(A<string>._, A<CkModelId>._,
+                    A<CancellationToken>._))
+                .ReturnsLazily(async call =>
+                {
+                    await systemContext.FindTenantContextAsync(call.GetArgument<string>(0)!);
+                    throw new NotSupportedException("not reached in these tests");
+                });
+            // Like the real service: the file import guard resolves the tenant first. ImportCk, ImportFromCatalog and
+            // ImportFromCatalogBatch run the real CkImportPreCheckService (the controller builds it), which reaches the
+            // tenant through this guard or FindTenantContextAsync and does not catch the not-found.
+            A.CallTo(() => libraryStatus.EvaluateFileImportBlockersAsync(A<string>._,
+                    A<IReadOnlyList<Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects.CkCompiledModelRoot>>._,
+                    A<CancellationToken>._))
+                .ReturnsLazily(async call =>
+                {
+                    await systemContext.FindTenantContextAsync(call.GetArgument<string>(0)!);
+                    throw new NotSupportedException("not reached in these tests");
+                });
             builder.Services.AddSingleton(libraryStatus);
+
+            // ValidateCk: the real validator resolves the tenant of a readable draft outside its own catch.
+            var draftValidator = A.Fake<ICkModelDraftValidator>();
+            A.CallTo(() => draftValidator.ValidateAsync(A<string>._, A<Stream>._, A<string>._, A<string?>._,
+                    A<CancellationToken>._))
+                .ReturnsLazily(async call =>
+                {
+                    await systemContext.FindTenantContextAsync(call.GetArgument<string>(0)!);
+                    throw new NotSupportedException("not reached in these tests");
+                });
+            builder.Services.AddSingleton(draftValidator);
+
+            // CheckUpgrade: the real upgrade check swallows every failure into ErrorMessage, a missing tenant too.
+            var upgradeService = A.Fake<ICkModelUpgradeService>();
+            A.CallTo(() => upgradeService.CheckUpgradeNeededAsync(A<string>._, A<string>._, A<string>._,
+                    A<CancellationToken>._))
+                .ReturnsLazily((string _, string name, string version, CancellationToken _) =>
+                    new CkModelUpgradeInfo { CkModelName = name, TargetVersion = version, ErrorMessage = "swallowed" });
+            builder.Services.AddSingleton(upgradeService);
+
+            // MigrationHistory: the real migration service answers an empty history for a tenant it cannot find.
+            var migrationService = A.Fake<ICkModelMigrationService>();
+            A.CallTo(() => migrationService.GetHistoryAsync(A<string>._, A<string>._, A<CancellationToken>._))
+                .Returns(Task.FromResult<IReadOnlyList<CkMigrationHistoryEntry>>([]));
+            builder.Services.AddSingleton(migrationService);
 
             // The catalog finds the requested model, so ResolveDependencies goes on to resolve the tenant.
             var catalog = A.Fake<Meshmakers.Octo.ConstructionKit.Contracts.Services.ICatalogService>();
             A.CallTo(catalog).Where(call => call.Method.Name == "GetAsync")
                 .WithReturnType<Task<Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects.CkCompiledModelRoot?>>()
                 .Returns(new Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects.CkCompiledModelRoot());
+            A.CallTo(() => catalog.IsExistingAsync(A<CkModelId>._, A<object?>._)).Returns(true);
             builder.Services.AddSingleton(catalog);
 
             // GraphQL: the real executor in front of a schema context stand-in.
@@ -421,14 +485,25 @@ public class TenantNotFoundGatePipelineTests
             var request = Request(new HttpMethod(method), string.Format(route, routeTenant), tokenTenant);
             if (method == "POST")
             {
-                request.Content = new StringContent(
-                    route.EndsWith("Batch", StringComparison.Ordinal)
-                        ? "[]"
-                        : "{\"catalogName\":\"catalog\",\"modelId\":\"Model-1.0.0\"}",
-                    Encoding.UTF8, "application/json");
+                request.Content = route[(route.LastIndexOf('/') + 1)..] switch
+                {
+                    "ImportCk" or "ValidateCk" => ModelFile(),
+                    "ResolveDependenciesBatch" => Json("[]"),
+                    "ImportFromCatalogBatch" => Json("{\"catalogName\":\"catalog\",\"modelIds\":[\"Model-1.0.0\"]}"),
+                    _ => Json("{\"catalogName\":\"catalog\",\"modelId\":\"Model-1.0.0\"}")
+                };
             }
 
             return _client.SendAsync(request);
+        }
+
+        private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
+
+        private static MultipartFormDataContent ModelFile()
+        {
+            var file = new ByteArrayContent("modelId: Model-1.0.0"u8.ToArray());
+            file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-yaml");
+            return new MultipartFormDataContent { { file, "file", "ckModel.yaml" } };
         }
 
         private static HttpRequestMessage Request(HttpMethod method, string path, string tokenTenant)

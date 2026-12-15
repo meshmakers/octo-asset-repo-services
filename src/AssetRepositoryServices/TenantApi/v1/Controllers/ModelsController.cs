@@ -923,6 +923,10 @@ public class ModelsController : ControllerBase
                 return BadRequest(new OperationFailedErrorDto("ModelName is required"));
             }
 
+            // The migration service answers an empty history for a tenant it cannot find; resolving the tenant here
+            // lets the bare not-found reach the tenant gate (404/403) instead of a 200 with no entries.
+            await _systemContext.FindTenantContextAsync(tenantId);
+
             var history = await _migrationService.GetHistoryAsync(tenantId, modelName, cancellationToken);
 
             var response = new MigrationHistoryResponseDto
