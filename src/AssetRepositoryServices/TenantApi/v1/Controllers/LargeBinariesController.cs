@@ -152,7 +152,8 @@ public class LargeBinariesController : ControllerBase
         {
             return BadRequest(new InternalServerErrorDto($"Invalid largeBinaryId format: {ex.Message}"));
         }
-        catch (Exception ex) when (!RuntimeQueryTimeoutError.TryFind(ex, out _))
+        catch (Exception ex) when (!RuntimeQueryTimeoutError.TryFind(ex, out _) &&
+                                   ex is not Runtime.Contracts.MongoDb.TenantException { IsTenantNotFound: true })
         {
             // A runtime query time-out passes on to RuntimeQueryTimeoutExceptionFilter (504, ASSET1008).
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));

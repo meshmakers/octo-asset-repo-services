@@ -26,6 +26,14 @@ The service dynamically generates GraphQL schemas per tenant:
 - **TenantDocumentExecutor** (`GraphQL/RequestHandling/TenantDocumentExecutor.cs`) - Executes GraphQL queries in tenant context;
   runs a runtime mutation again as a whole when its transaction failed with `TransientTransactionError` (bounded,
   jittered, side effects and limits in [graphql-transient-transaction-retry.md](graphql-transient-transaction-retry.md))
+  - **A tenant deleted while its schema is built.** The user context resolves the route tenant before the executor builds its
+    schema; a tenant deleted in between (no cached schema) makes the schema build fail with the bare tenant-not-found
+    (`TenantException.IsTenantNotFound`) inside `OctoGraphQLException` (`SchemaCreationFailed`). The executor throws that
+    inner exception as it is, so the tenant gate of octo-common-services (`UseOctoTenantAuthorization()`) answers with its
+    contract: 404 for a caller of that tenant, 403 for any other caller - as for a tenant that is already gone when the user
+    context is built. The gate maps it only when the registry confirms the route tenant is missing; every other schema
+    build failure, and a not-found of a tenant that is still registered, stays a `SchemaCreationFailed` error (500).
+    Tests: `TenantNotFoundGatePipelineTests` (real gate, route constraint and executor).
 - **OctoSessionListener** (`GraphQL/RequestHandling/OctoSessionListener.cs`) - One session per request, one transaction per
   mutation request (commit without errors, abort otherwise); marks the attempt for the retry above
 

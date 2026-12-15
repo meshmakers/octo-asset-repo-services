@@ -153,7 +153,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -210,7 +210,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -321,7 +321,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -412,7 +412,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -464,7 +464,7 @@ public class ModelsController : ControllerBase
                 cancellationToken);
             return Ok(result);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -535,7 +535,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -616,7 +616,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -694,7 +694,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -728,7 +728,7 @@ public class ModelsController : ControllerBase
             // request for. This endpoint is now only the HTTP shell around it.
             return Ok(await _libraryStatusService.GetLibraryStatusAsync(tenantId, cancellationToken));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -819,7 +819,7 @@ public class ModelsController : ControllerBase
                 Blockers = blockers.ToList()
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -887,7 +887,7 @@ public class ModelsController : ControllerBase
         {
             return BadRequest(new OperationFailedErrorDto(invalidRequest.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
@@ -948,7 +948,7 @@ public class ModelsController : ControllerBase
 
             return Ok(response);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
