@@ -11,6 +11,18 @@
   `InternalServerErrorDto`; their catch-alls let the tenant-not-found pass to the gate. `Models/{modelName}/MigrationHistory`
   answers the same 404/403 instead of 200 with an empty history. Not covered yet:
   `ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`, which only enqueue a job (`docs/api-controllers.md`).
+- AB#10604 New: GraphQL runtime-entity queries read only the attributes their selection set asks for. The new
+  `AttributeSelectionMapper` (`GraphQL/Utils`) maps the selection of `items`, `nodes` and `edges.node` - with aliases,
+  named fragments and inline fragments, for every object type of a union or interface - to the engine's attribute
+  selection (`RtEntityQueryOptions.SelectAttributes`, AB#8902): a typed attribute field through its CK attribute
+  metadata, the generic `attributes(attributeNames: [...])` through the names it lists. Applied to the typed and generic
+  entity lists, `runtime.byInterface`, the typed and generic navigations (direct and indirect) and the `rows` of
+  persisted and transient queries (their column and group-by paths, only when every column, group-by, filter, search
+  and sort path is a plain root attribute or system field of the queried type). Fail open: a selection the mapper cannot
+  resolve exactly - the generic `attributes` without `attributeNames`, a field it does not know, a query row path with a
+  navigation (`->`), an association meta path (`::`), a record sub-path or an index - reads every attribute as before. Same fields, same results, no schema change; mutations,
+  the file system, CK library status, the CK method access check and the stream-data anchor columns read unprojected.
+  Docs: `octo-documentation` GraphQL projection note.
 - AB#10753 Fix: a nested association connection whose `after` cursor lies at or past a parent's total answers an empty
   page for that parent (`items` empty, its own `totalCount`, `hasNextPage`/`hasPreviousPage` false, cursors null), as a
   parent without items and as the count-only form, instead of a null connection with `INCOMPLETE_SLICE`. A list that

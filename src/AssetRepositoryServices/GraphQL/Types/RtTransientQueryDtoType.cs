@@ -160,6 +160,14 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
             }
 
             var columnPaths = rtTransientQueryDto.Columns.Select(column => column.AttributePath);
+
+            // The rows read only the attributes of their columns (and group-by columns) when every path of the
+            // query is a plain root attribute; any other path reads every attribute (fail open).
+            context.SelectColumnAttributes(queryUserContext.QueryOptions, columnPaths
+                .Concat(queryUserContext.CkTypeQueryColumns.Select(c => c.Item1.Path))
+                .Concat(queryUserContext.GroupByColumns?.Select(c => c.Path) ?? []),
+                ckCacheService.GetRtCkType(tenantRepository.TenantId, rtTransientQueryDto.AssociatedCkTypeId));
+
             var fieldFilters = queryUserContext.QueryOptions.FieldFilters ?? new List<FieldFilter>();
             var roleIdDirectionPairs = RtPathEvaluator.TokenizeAndGetNavigationPairsByRtCkId(ckCacheService,
                 tenantRepository.TenantId, rtTransientQueryDto.AssociatedCkTypeId,
