@@ -9,7 +9,7 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 
 /// <summary>
 ///     Maps the GraphQL selection set of a runtime-entity connection to the attribute selection of the engine
-///     (AB#10604, <see cref="RtEntityQueryOptions.SelectAttributes" /> of AB#8902), so that a query reads only the
+///     (<see cref="RtEntityQueryOptions.SelectAttributes" />), so that a query reads only the
 ///     attributes its client asked for.
 /// </summary>
 /// <remarks>
@@ -80,12 +80,14 @@ internal static class AttributeSelectionMapper
     }
 
     /// <summary>
-    ///     The rows of a persisted or transient query (AB#10604): they read only the attributes of their column and
-    ///     group-by paths - a path selects its root attribute as a whole, a navigation path selects nothing of the
-    ///     origin. The engine keeps the filter, sort and aggregation paths of the options itself.
+    ///     The rows of a persisted or transient query: they read only the attributes of their column and group-by
+    ///     paths, but only when every column, group-by, filter, search and sort path of the query is a plain root
+    ///     attribute (or a system field) of <paramref name="queriedType" />. Any other path - a navigation
+    ///     (<c>-&gt;</c>), an association meta path (<c>::</c>), a record sub-path, an index, a name the type does not
+    ///     have - or an unknown type leaves the options as they are (fail open: every attribute is read).
     /// </summary>
     internal static RtEntityQueryOptions SelectColumnAttributes(this IResolveFieldContext context,
-        RtEntityQueryOptions queryOptions, IEnumerable<string?> columnPaths)
+        RtEntityQueryOptions queryOptions, IEnumerable<string?> columnPaths, CkTypeGraph? queriedType)
     {
         if (DisabledForTest.Value)
         {
@@ -94,8 +96,77 @@ internal static class AttributeSelectionMapper
 
         var paths = columnPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!)
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.Ordinal).ToList();
-        ObserverForTest.Value?.Invoke(string.Join(".", context.ResponsePath), paths);
+        var responsePath = string.Join(".", context.ResponsePath);
+        if (queriedType == null || !paths.Concat(QueryPaths(queryOptions)).All(p => IsPlainRootPath(p, queriedType)))
+        {
+            ObserverForTest.Value?.Invoke(responsePath, null);
+            return queryOptions;
+        }
+
+        ObserverForTest.Value?.Invoke(responsePath, paths);
         return queryOptions.SelectAttributes(paths);
+    }
+
+    /// <summary>The system fields a query column, filter or sort may name; the engine always returns them.</summary>
+    private static readonly HashSet<string> SystemColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "rtId", "ckTypeId", "rtWellKnownName", "rtCreationDateTime", "rtChangedDateTime", "rtCreatedBy",
+        "rtDisplayName", "rtDisplayDescription", "rtVersion"
+    };
+
+    /// <summary>
+    ///     Whether <paramref name="path" /> is a single name - letters, digits and underscores only - that is an
+    ///     attribute or a system field of <paramref name="queriedType" />.
+    /// </summary>
+    internal static bool IsPlainRootPath(string? path, CkTypeGraph queriedType)
+    {
+        if (string.IsNullOrEmpty(path) || !path.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+        {
+            return false;
+        }
+
+        return SystemColumns.Contains(path) ||
+               queriedType.AllAttributesByName.Keys.Any(k => string.Equals(k, path, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The filter, search, sort and geospatial paths of <paramref name="queryOptions" />.</summary>
+    private static IEnumerable<string?> QueryPaths(RtEntityQueryOptions queryOptions)
+    {
+        foreach (var path in FieldFilterPaths(queryOptions))
+        {
+            yield return path;
+        }
+
+        foreach (var path in queryOptions.AttributeSearchFilter?.AttributePaths ?? [])
+        {
+            yield return path;
+        }
+
+        foreach (var sortOrder in queryOptions.SortOrders ?? [])
+        {
+            yield return sortOrder.AttributePath;
+        }
+
+        foreach (var geospatialFilter in queryOptions.GeospatialFilters ?? [])
+        {
+            yield return geospatialFilter.AttributeName;
+        }
+    }
+
+    private static IEnumerable<string?> FieldFilterPaths(FieldFilterCriteria criteria)
+    {
+        foreach (var fieldFilter in criteria.FieldFilters ?? [])
+        {
+            yield return fieldFilter.AttributePath;
+        }
+
+        foreach (var nested in criteria.NestedFilters ?? [])
+        {
+            foreach (var path in FieldFilterPaths(nested))
+            {
+                yield return path;
+            }
+        }
     }
 
     /// <summary>
@@ -259,7 +330,7 @@ internal static class AttributeSelectionMapper
                 return MapGenericAttributes(field);
             }
 
-            // An optional CK interface member this type does not assign resolves to null (AB#5667).
+            // An optional CK interface member this type does not assign resolves to null.
             return objectType.ResolvedInterfaces.Any(i =>
                 i.GetField(name)?.GetMetadata<CkTypeAttributeGraph?>(Statics.AttributeGraphType) != null);
         }

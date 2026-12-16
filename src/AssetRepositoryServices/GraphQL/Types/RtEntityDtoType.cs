@@ -287,7 +287,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             var graphQlUserContext = (GraphQlUserContext)ctx.UserContext;
 
             var offset = ctx.GetOffset();
-            // AB#10604: the targets are read with the attributes their own selection set asks for.
+            // The targets are read with the attributes their own selection set asks for.
             var queryOptions = ctx.SelectRequestedAttributes(ctx.GetQueryOptions());
 
             // Get metadata from field
@@ -525,7 +525,7 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             var graphQlUserContext = (GraphQlUserContext)arg.UserContext;
 
             var offset = arg.GetOffset();
-            // AB#10604: the targets are read with the attributes their own selection set asks for.
+            // The targets are read with the attributes their own selection set asks for.
             var queryOptions = arg.SelectRequestedAttributes(arg.GetQueryOptions());
 
             if (!arg.TryGetArgument(Statics.IncludeIndirectArg, out bool? indirectAssociations))

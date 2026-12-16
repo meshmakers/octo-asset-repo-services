@@ -12,7 +12,7 @@ using Xunit;
 namespace AssetRepositoryServices.UnitTests.GraphQL;
 
 /// <summary>
-///     AB#10604: the mapping of a connection's selection set to the attribute selection of the engine, on a small
+///     The mapping of a connection's selection set to the attribute selection of the engine, on a small
 ///     schema of its own: two object types (Car, Truck) behind an interface (Vehicle) and a union (CarOrTruck), with
 ///     typed attribute fields that carry their CK attribute as <see cref="Statics.AttributeGraphType" /> metadata, the
 ///     system field <c>rtId</c>, a navigation and a field the mapper does not know.

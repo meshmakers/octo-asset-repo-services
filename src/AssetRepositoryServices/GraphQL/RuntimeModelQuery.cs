@@ -159,7 +159,7 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
                 throw new QueryArgumentException(Statics.SkipArg, "skip must not be negative.");
             }
 
-            // AB#10604: read only the attributes the selection of the items asks for (union over the implementers).
+            // Read only the attributes the selection of the items asks for (union over the implementers).
             var queryOptions = arg.SelectRequestedAttributes(arg.GetQueryOptions());
 
             // The attribute guards (secret, hidden) are bound to one type graph: apply them to every implementing
@@ -375,7 +375,7 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             }
 
             var offset = arg.GetOffset();
-            // AB#10604: read only the attributes the selection set asks for.
+            // Read only the attributes the selection set asks for.
             var queryOptions = arg.SelectRequestedAttributes(arg.GetQueryOptions());
             SecretQueryGuard.EnsureQueryable(arg.GetCkCacheService(), graphQlUserContext.TenantId, ckTypeId,
                 queryOptions);
@@ -428,7 +428,7 @@ internal sealed class RuntimeModelQuery : ObjectGraphType
             var ckTypeId = arg.GetMetadataValue<RtCkId<CkTypeId>>(Statics.CkId);
 
             var offset = arg.GetOffset();
-            // AB#10604: read only the attributes the selection set asks for.
+            // Read only the attributes the selection set asks for.
             var rtEntityQueryOptions = arg.SelectRequestedAttributes(arg.GetQueryOptions());
             SecretQueryGuard.EnsureQueryable(arg.GetCkCacheService(), graphQlUserContext.TenantId, ckTypeId,
                 rtEntityQueryOptions);

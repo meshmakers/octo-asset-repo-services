@@ -60,7 +60,7 @@ internal class RtEntityAssociationType : ObjectGraphType
     {
         var targetCkId = ctx.GetMetadataValue<RtCkId<CkTypeId>>(Statics.CkId);
         var offset = ctx.GetOffset();
-        // AB#10604: the targets are read with the attributes their own selection set asks for.
+        // The targets are read with the attributes their own selection set asks for.
         var queryOptions = ctx.SelectRequestedAttributes(ctx.GetQueryOptions());
         // CK v2 (review H1): the repository does not know Hidden - guard before the options reach it.
         AccessQueryGuard.EnsureQueryOptionsAllowed(ctx.GetCkCacheService(), ((GraphQlUserContext)ctx.UserContext).TenantId,

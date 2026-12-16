@@ -7,7 +7,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.ByInterface;
 
 /// <summary>
-///     AB#10604: <c>runtime.byInterface</c> reads the union of the attributes its fragments select - on the CK
+///     <c>runtime.byInterface</c> reads the union of the attributes its fragments select - on the CK
 ///     interface and on the implementing types - and answers exactly as without the selection.
 /// </summary>
 [Collection(ByInterfaceCollection.Name)]

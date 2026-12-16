@@ -17,9 +17,10 @@
   selection (`RtEntityQueryOptions.SelectAttributes`, AB#8902): a typed attribute field through its CK attribute
   metadata, the generic `attributes(attributeNames: [...])` through the names it lists. Applied to the typed and generic
   entity lists, `runtime.byInterface`, the typed and generic navigations (direct and indirect) and the `rows` of
-  persisted and transient queries (their column and group-by paths; filter, sort and aggregation paths are kept by the
-  engine). Fail open: a selection the mapper cannot resolve exactly - the generic `attributes` without `attributeNames`,
-  a field it does not know - reads every attribute as before. Same fields, same results, no schema change; mutations,
+  persisted and transient queries (their column and group-by paths, only when every column, group-by, filter, search
+  and sort path is a plain root attribute or system field of the queried type). Fail open: a selection the mapper cannot
+  resolve exactly - the generic `attributes` without `attributeNames`, a field it does not know, a query row path with a
+  navigation (`->`), an association meta path (`::`), a record sub-path or an index - reads every attribute as before. Same fields, same results, no schema change; mutations,
   the file system, CK library status, the CK method access check and the stream-data anchor columns read unprojected.
   Docs: `octo-documentation` GraphQL projection note.
 - AB#10753 Fix: a nested association connection whose `after` cursor lies at or past a parent's total answers an empty
