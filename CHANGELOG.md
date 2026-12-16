@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
+  built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
+  caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`
+  wraps as it is; other schema build failures are unchanged (`docs/architecture.md`).
+- AB#11140 Fix: `Models/*` REST actions and `LargeBinaries` `GET` answer a tenant that does not exist (never created or
+  deleted) with the tenant gate's 404 (caller of that tenant) / 403 (other caller) instead of 500 with
+  `InternalServerErrorDto`; their catch-alls let the tenant-not-found pass to the gate. `Models/{modelName}/MigrationHistory`
+  answers the same 404/403 instead of 200 with an empty history. Not covered yet:
+  `ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`, which only enqueue a job (`docs/api-controllers.md`).
 - AB#10753 Fix: a nested association connection whose `after` cursor lies at or past a parent's total answers an empty
   page for that parent (`items` empty, its own `totalCount`, `hasNextPage`/`hasPreviousPage` false, cursors null), as a
   parent without items and as the count-only form, instead of a null connection with `INCOMPLETE_SLICE`. A list that

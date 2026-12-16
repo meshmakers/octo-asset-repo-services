@@ -1,8 +1,11 @@
+using System.Runtime.ExceptionServices;
 using GraphQL;
 using GraphQL.Execution;
 using GraphQL.Validation;
+using GraphQL.Types;
 using GraphQLParser.AST;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Caches;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -53,7 +56,7 @@ internal class TenantDocumentExecutor : IDocumentExecuter<OctoSchema>
 
         var tenantContext = Helpers.GetTenantContext(options.UserContext);
 
-        options.Schema = await _schemaContext.GetOrCreateAsync(tenantContext.TenantId);
+        options.Schema = await GetSchemaAsync(tenantContext.TenantId);
 
         // GraphQL.NET's execution configuration (AddDocumentListener, AddValidationRule, AddDataLoader) appends to
         // these on every ExecuteAsync; a retry starts from the options as they came in, so nothing runs twice.
@@ -103,6 +106,38 @@ internal class TenantDocumentExecutor : IDocumentExecuter<OctoSchema>
                 await _delay(delay, options.CancellationToken);
             }
         }
+    }
+
+    /// <summary>
+    ///     The tenant's schema. A tenant deleted after the user context resolved it but before its schema was built makes
+    ///     the schema build fail with the bare tenant-not-found inside <see cref="OctoGraphQLException" />; that inner
+    ///     exception is thrown as it is, so the tenant gate answers with its contract (404 for a caller of that tenant,
+    ///     403 for any other caller) instead of an unhandled 500. Every other schema build failure is thrown unchanged.
+    /// </summary>
+    private async Task<ISchema> GetSchemaAsync(string tenantId)
+    {
+        try
+        {
+            return await _schemaContext.GetOrCreateAsync(tenantId);
+        }
+        catch (OctoGraphQLException e) when (FindTenantNotFound(e) is { } notFound)
+        {
+            ExceptionDispatchInfo.Capture(notFound).Throw();
+            throw; // not reached
+        }
+    }
+
+    private static TenantException? FindTenantNotFound(Exception exception)
+    {
+        for (var inner = exception.InnerException; inner != null; inner = inner.InnerException)
+        {
+            if (inner is TenantException { IsTenantNotFound: true } notFound)
+            {
+                return notFound;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The members of the options that the execution configuration changes per execution.</summary>
