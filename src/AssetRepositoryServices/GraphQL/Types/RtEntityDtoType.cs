@@ -287,7 +287,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             var graphQlUserContext = (GraphQlUserContext)ctx.UserContext;
 
             var offset = ctx.GetOffset();
-            var queryOptions = ctx.GetQueryOptions();
+            // AB#10604: the targets are read with the attributes their own selection set asks for.
+            var queryOptions = ctx.SelectRequestedAttributes(ctx.GetQueryOptions());
 
             // Get metadata from field
             var originCkId = (RtCkId<CkTypeId>)ctx.FieldDefinition.Metadata[Statics.OriginCkId]!;
@@ -524,7 +525,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
             var graphQlUserContext = (GraphQlUserContext)arg.UserContext;
 
             var offset = arg.GetOffset();
-            var queryOptions = arg.GetQueryOptions();
+            // AB#10604: the targets are read with the attributes their own selection set asks for.
+            var queryOptions = arg.SelectRequestedAttributes(arg.GetQueryOptions());
 
             if (!arg.TryGetArgument(Statics.IncludeIndirectArg, out bool? indirectAssociations))
             {

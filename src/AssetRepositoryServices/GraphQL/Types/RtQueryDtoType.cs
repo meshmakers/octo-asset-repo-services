@@ -214,6 +214,11 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
 
             var columnPaths = rtQueryDto.Columns.Select(column => column.AttributePath);
 
+            // AB#10604: the rows read only the attributes of their columns (and group-by columns).
+            context.SelectColumnAttributes(queryOptions, columnPaths
+                .Concat(queryUserContext.CkTypeQueryColumns.Select(c => c.Item1.Path))
+                .Concat(queryUserContext.GroupByColumns?.Select(c => c.Path) ?? []));
+
             // RtPathEvaluator handles all paths uniformly — including :: association meta paths.
             // Association meta field filters (::) are extracted from queryOptions.FieldFilters,
             // tokenized into NavigationPairs with AssociationCountFilter, and removed from the filter list.

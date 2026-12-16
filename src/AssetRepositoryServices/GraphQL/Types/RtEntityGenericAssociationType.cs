@@ -114,7 +114,8 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
         var graphQlUserContext = (GraphQlUserContext)ctx.UserContext;
 
         var offset = ctx.GetOffset();
-        var queryOptions = ctx.GetQueryOptions();
+        // AB#10604: the targets are read with the attributes their own selection set asks for.
+        var queryOptions = ctx.SelectRequestedAttributes(ctx.GetQueryOptions());
 
         if (!ctx.TryGetArgument(Statics.IncludeIndirectArg, out bool? indirectAssociations))
         {
