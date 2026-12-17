@@ -203,7 +203,7 @@ internal sealed class RuntimeQueryGuard
     }
 
     /// <summary>
-    ///     AB#8917: the aggregation bounds of one GraphQL request (set around its execution by
+    ///     The aggregation bounds of one GraphQL request (set around its execution by
     ///     <c>TenantDocumentExecutor</c> with <see cref="RuntimeAggregationBound.Use" />, so data loaders and nested
     ///     connections of the request inherit them and no other request sees them). Off: null, aggregations are not
     ///     bounded. Warn: an aggregation above <see cref="RuntimeQueryGuardOptions.MaxAggregationEntityCount" /> or
@@ -229,9 +229,9 @@ internal sealed class RuntimeQueryGuard
             {
                 var limitKind = exceeded.Kind == RuntimeAggregationLimitKind.Groups ? "groups" : "entities";
                 _metrics.RecordAggregationAboveLimit(tenantId, exceeded.CkTypeId, clientId, mode, limitKind);
-                // The caller inventory of the aggregations the switch to Enforce would refuse (AB#8917, AB#8899).
+                // The caller inventory of the aggregations the switch to Enforce would refuse.
                 _logger.LogWarning(
-                    "Runtime-entity aggregation above its {LimitKind} limit {Limit} (found at least {Found}) on CK type {CkTypeId} in tenant {TenantId}, client {ClientId}, mode {Mode}, refused {Refused} (AB#8917)",
+                    "Runtime-entity aggregation above its {LimitKind} limit {Limit} (found at least {Found}) on CK type {CkTypeId} in tenant {TenantId}, client {ClientId}, mode {Mode}, refused {Refused}",
                     limitKind, exceeded.Limit, exceeded.Found, exceeded.CkTypeId, tenantId, loggedClientId, mode,
                     exceeded.Refused);
             }

@@ -65,7 +65,7 @@ internal class TenantDocumentExecutor : IDocumentExecuter<OctoSchema>
 
         options.Schema = await GetSchemaAsync(tenantContext.TenantId);
 
-        // AB#8917: the aggregation bounds of this request (RuntimeQueryGuard), for every resolver, data loader and nested
+        // The aggregation bounds of this request (RuntimeQueryGuard), for every resolver, data loader and nested
         // connection of its execution and of no other request. No guard (or mode Off): aggregations are not bounded.
         using var aggregationBound =
             RuntimeAggregationBound.Use(_runtimeQueryGuard?.CreateAggregationLimits(tenantContext.TenantId, options.User));

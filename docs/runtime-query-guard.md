@@ -128,7 +128,7 @@ loading them: without `first` they are classified like `items` - a **caller-visi
 on** (no behaviour change in `Warn`). The `rows` of a simple query follow the rule of the next paragraph; the
 aggregation and grouping aggregation queries of persisted and transient queries are not affected (their rows are
 aggregates) - the number of entities they aggregate and the number of groups they yield are bounded separately, see
-[Aggregation bounds](#aggregation-bounds-ab8917).
+[Aggregation bounds](#aggregation-bounds).
 
 **The `rows` of a persisted or transient simple query** answer a selection of `totalCount`, `pageInfo` and/or
 `__typename` without items from the server-side count (`CountRtEntitiesGraphByTypeAsync`), with and without `first`; no
@@ -174,8 +174,8 @@ Section `RuntimeQueryGuard` (`RuntimeQueryGuardOptions`), environment variables 
 |---|---|---|
 | `Mode` (`OCTO_RUNTIMEQUERYGUARD__MODE`) | `Off`, `Warn`, `Enforce` | `Warn` |
 | `MaxPageSize` (`OCTO_RUNTIMEQUERYGUARD__MAXPAGESIZE`) | positive integer; values below 1 fall back to the default | `1000` |
-| `MaxGroups` (`OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds-ab8917)) | `1000` |
-| `MaxAggregationEntityCount` (`OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds-ab8917)) | `10000` |
+| `MaxGroups` (`OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds)) | `1000` |
+| `MaxAggregationEntityCount` (`OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds)) | `10000` |
 
 The options are read per query (`IOptionsMonitor`).
 

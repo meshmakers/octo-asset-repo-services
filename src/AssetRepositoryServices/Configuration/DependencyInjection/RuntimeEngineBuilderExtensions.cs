@@ -256,7 +256,7 @@ public static class RuntimeEngineBuilderExtensions
                         return Task.CompletedTask;
                     }
 
-                    // AB#8917: an aggregation the engine refused above its bound, raised by a resolver that does not
+                    // An aggregation the engine refused above its bound, raised by a resolver that does not
                     // catch (e.g. a nested connection): the coded error ASSET1009.
                     if (RuntimeAggregationLimitError.TryFind(ctx.OriginalException, out var aggregationLimit))
                     {

@@ -180,7 +180,7 @@ internal static class ResolveConnectionContextExtensions
         }
         else if (RuntimeAggregationLimitError.TryFind(exception, out var aggregationLimit))
         {
-            // AB#8917: an aggregation above RuntimeQueryGuard:MaxAggregationEntityCount / MaxGroups in Enforce: ASSET1009.
+            // An aggregation above RuntimeQueryGuard:MaxAggregationEntityCount / MaxGroups in Enforce: ASSET1009.
             context.Errors.Add(RuntimeAggregationLimitError.CreateGraphQlError(aggregationLimit,
                 context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(RuntimeAggregationLimitError))));
         }
@@ -565,7 +565,7 @@ internal static class ResolveConnectionContextExtensions
     /// <remarks>
     ///     Options a parent field resolver hands to its child fields must never be passed here as
     ///     <paramref name="operation" />: sibling fields (rows, aggregations, aliases) would all write into one object
-    ///     and leak their filters, aggregations and attribute selections into each other's reads (AB#11212). Such a
+    ///     and leak their filters, aggregations and attribute selections into each other's reads. Such a
     ///     parent keeps the result of <see cref="ReadQueryOptionsArguments" /> and every child builds its own options
     ///     from it.
     /// </remarks>

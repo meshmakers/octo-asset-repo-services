@@ -62,7 +62,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
-            // Every field works on its own options (AB#11212): nothing a sibling field adds leaks into this read.
+            // Every field works on its own options: nothing a sibling field adds leaks into this read.
             var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtTransientQueryDto.AssociatedCkTypeId, queryOptions);
@@ -131,7 +131,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
             // The groups of a grouping aggregation are paged in memory after the read (the read itself is unpaged).
             var groupOffset = offset;
             var first = context.First;
-            // Every field works on its own options (AB#11212): the aggregation specs, attribute selection and
+            // Every field works on its own options: the aggregation specs, attribute selection and
             // navigation filter mode of these rows never reach a sibling field's read, and theirs never reach this one.
             var queryOptions = queryUserContext.CreateQueryOptions();
 
@@ -351,7 +351,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
         public QueryType QueryType { get; } = queryType;
 
         /// <summary>
-        ///     New, independent options of the transient query's own arguments - one per field resolver (AB#11212).
+        ///     New, independent options of the transient query's own arguments - one per field resolver.
         /// </summary>
         public RtEntityQueryOptions CreateQueryOptions() => createQueryOptions();
 

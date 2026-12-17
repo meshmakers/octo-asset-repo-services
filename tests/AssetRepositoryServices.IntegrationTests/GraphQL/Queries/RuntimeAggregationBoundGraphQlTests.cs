@@ -17,10 +17,10 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#8917: the aggregation bounds <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> and
+///     The aggregation bounds <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> and
 ///     <c>RuntimeQueryGuard:MaxGroups</c> at the GraphQL API, per mode and per entry point (transient and stored
-///     aggregation queries, top-level entity connections, nested association connections - their value is not exposed yet,
-///     AB#11257). Enforce refuses with
+///     aggregation queries, top-level entity connections, nested association connections - their value is not exposed
+///     yet). Enforce refuses with
 ///     <c>ASSET1009</c>, Warn runs and counts, Off is unchanged. The entity cap is proven with the MongoDB profiler: the
 ///     refused aggregation reads at most the limit + 1 documents.
 /// </summary>
@@ -286,8 +286,8 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     [Fact]
     public async Task TopLevelEntityConnectionAggregationAboveMaxEntities_IsRefusedFromABoundedLoad()
     {
-        // AB#10286: the aggregation of an entity connection is computed from the loaded page; the page is bounded by
-        // 'first' (AB#8898) and the aggregation by MaxAggregationEntityCount.
+        // The aggregation of an entity connection is computed from the loaded page; the page is bounded by
+        // 'first' and the aggregation by MaxAggregationEntityCount.
         _options.Mode = RuntimeQueryGuardMode.Enforce;
         _options.MaxAggregationEntityCount = 3;
         const string query = """
@@ -315,7 +315,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     {
         // The nested association connection computes its aggregation inside the request's RuntimeAggregationBound
         // scope (Enforce refuses with ASSET1009, Warn counts), but does not pass the value on
-        // (ConnectionUtils.ToNestedOctoConnection), so 'aggregation' is null where it runs: known gap, Bug AB#11257.
+        // (ConnectionUtils.ToNestedOctoConnection), so 'aggregation' is null where it runs: a known gap.
         // When that is fixed, the null assertion fails here and the test must assert the value instead - the bound
         // assertions stay. Car …0001 has two readings, above MaxAggregationEntityCount 1.
         _options.Mode = mode;
@@ -349,7 +349,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         cars.Should().NotBeEmpty();
         cars.Select(c => c.SelectToken("children.aggregation"))
             .Should().OnlyContain(a => a == null || a.Type == JTokenType.Null,
-                "the nested aggregation value is not exposed yet (AB#11257)");
+                "the nested aggregation value is not exposed yet");
         if (mode == RuntimeQueryGuardMode.Off)
         {
             Measurements("entities").Should().BeEmpty();
@@ -406,7 +406,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     [InlineData(@"aggregations: { groupBy: { groupByAttributePaths: [""apiKey""] } }", "apiKey")]
     public async Task SecretAttributes_AreStillNotAggregatableUnderTheBound(string arguments, string expectedPath)
     {
-        // AB#5533: the Secret check of Query.AddFieldAggregation comes first, also with the bound in place.
+        // The Secret check of Query.AddFieldAggregation comes first, also with the bound in place.
         _options.Mode = RuntimeQueryGuardMode.Enforce;
         _options.MaxGroups = 1;
         _options.MaxAggregationEntityCount = 1;

@@ -6,7 +6,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#11212: the fields of one query object (<c>rows</c>, <c>aggregations</c>, aliases of them) each read with
+///     The fields of one query object (<c>rows</c>, <c>aggregations</c>, aliases of them) each read with
 ///     their own query options. Before the fix they shared one mutable options object, so whichever field resolved
 ///     first left its aggregation specs, attribute selection or field filters in the options of the next one.
 /// </summary>

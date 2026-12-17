@@ -171,7 +171,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
 
             var offset = context.GetOffset();
             // Use query options from the persistent query definition, then enhance with runtime options. Every field
-            // (also every alias of rows) works on its own options (AB#11212).
+            // (also every alias of rows) works on its own options.
             var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtQueryDto.AssociatedCkTypeId, queryOptions);
@@ -321,7 +321,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns)
     {
         // A factory, not one options object: every field of the query (rows with its aliases) builds its own
-        // options, so siblings never share one mutable object (AB#11212).
+        // options, so siblings never share one mutable object.
         RtEntityQueryOptions CreateQueryOptions()
         {
             var queryOptions = RtEntityQueryOptions.Create();
@@ -360,7 +360,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns)
     {
         // A factory, not one options object: every field of the query (rows with its aliases) builds its own
-        // options, so siblings never share one mutable object (AB#11212).
+        // options, so siblings never share one mutable object.
         RtEntityQueryOptions CreateQueryOptions()
         {
             var queryOptions = RtEntityQueryOptions.Create();
@@ -458,7 +458,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
         IReadOnlyList<CkTypeQueryColumn> groupByColumns)
     {
         // A factory, not one options object: every field of the query (rows with its aliases) builds its own
-        // options, so siblings never share one mutable object (AB#11212).
+        // options, so siblings never share one mutable object.
         RtEntityQueryOptions CreateQueryOptions()
         {
             var queryOptions = RtEntityQueryOptions.Create();
@@ -506,7 +506,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
         public RtPersistentQuery RtPersistentQuery { get; } = rtPersistentQuery;
 
         /// <summary>
-        ///     New, independent options of the persistent query definition - one per field resolver (AB#11212).
+        ///     New, independent options of the persistent query definition - one per field resolver.
         /// </summary>
         public RtEntityQueryOptions CreateQueryOptions() => createQueryOptions();
 

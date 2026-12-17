@@ -123,7 +123,7 @@ internal static class Statics
     public const string GraphQlRuntimeQueryTimeout = "ASSET1008";
 
     /// <summary>
-    ///     AB#8917: a runtime-entity aggregation (<c>aggregation</c>/<c>aggregations</c> or a grouping
+    ///     A runtime-entity aggregation (<c>aggregation</c>/<c>aggregations</c> or a grouping
     ///     <c>fieldAggregations</c>/<c>groupBy</c>, also the rows of a stored or transient aggregation query) matched more
     ///     entities than <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> or yields more groups than
     ///     <c>RuntimeQueryGuard:MaxGroups</c>, refused in <c>RuntimeQueryGuard:Mode=Enforce</c>. Extensions: <c>code</c>,

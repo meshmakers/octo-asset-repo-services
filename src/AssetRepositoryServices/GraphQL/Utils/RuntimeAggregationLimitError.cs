@@ -7,7 +7,7 @@ using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 
 /// <summary>
-///     AB#8917: the coded error of an aggregation the engine refused above its bound
+///     The coded error of an aggregation the engine refused above its bound
 ///     (<see cref="RuntimeAggregationLimitExceededException" />, <c>RuntimeQueryGuard:Mode=Enforce</c>): GraphQL code
 ///     <see cref="Statics.GraphQlAggregationLimitExceeded" /> (<c>ASSET1009</c>) with <c>errorId</c> and
 ///     <c>parameters</c> (<c>ckTypeId</c>, <c>limitKind</c>, <c>limit</c>, <c>setting</c>). The warning with the same facts
@@ -54,7 +54,7 @@ internal static class RuntimeAggregationLimitError
     {
         var errorId = Guid.NewGuid().ToString("N");
         logger?.LogInformation(
-            "Runtime-entity aggregation refused on CK type {CkTypeId}: {LimitKind} limit {Limit}, error id {ErrorId} (AB#8917)",
+            "Runtime-entity aggregation refused on CK type {CkTypeId}: {LimitKind} limit {Limit}, error id {ErrorId}",
             exceeded.CkTypeId, exceeded.Kind, exceeded.Limit, errorId);
         return new ExecutionError(
             string.Format(CultureInfo.InvariantCulture, "{0} Error id {1}.", exceeded.Message, errorId), exceeded)

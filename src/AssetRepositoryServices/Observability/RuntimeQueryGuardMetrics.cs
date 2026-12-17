@@ -43,7 +43,7 @@ internal sealed class RuntimeQueryGuardMetrics
     public const string UnknownCkType = "unknown";
 
     /// <summary>
-    ///     AB#8917: aggregations above <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> or <c>RuntimeQueryGuard:MaxGroups</c>,
+    ///     Aggregations above <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> or <c>RuntimeQueryGuard:MaxGroups</c>,
     ///     in Warn (run) and Enforce (refused with ASSET1009). Labels as <see cref="UnboundedMetricName" /> plus
     ///     <c>limit_kind</c> (<c>entities</c>|<c>groups</c>). Prometheus: <c>octo_asset_runtime_query_aggregation_above_limit_total</c>.
     /// </summary>
@@ -67,7 +67,7 @@ internal sealed class RuntimeQueryGuardMetrics
             AggregationAboveLimitMetricName,
             unit: "{query}",
             description: "Runtime-entity aggregations at the asset repository API above " +
-                         "RuntimeQueryGuard:MaxAggregationEntityCount or RuntimeQueryGuard:MaxGroups (AB#8917).");
+                         "RuntimeQueryGuard:MaxAggregationEntityCount or RuntimeQueryGuard:MaxGroups.");
     }
 
     /// <summary>Counts one aggregation above a bound (<see cref="AggregationAboveLimitMetricName" />).</summary>

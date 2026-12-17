@@ -89,7 +89,7 @@ public sealed class RtTransientQuery: ObjectGraphType
             .ToList();
 
         // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
-        // options from them, so siblings never share one mutable object (AB#11212).
+        // options from them, so siblings never share one mutable object.
         var queryArguments = arg.ReadQueryOptionsArguments();
         SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
             queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
@@ -133,7 +133,7 @@ public sealed class RtTransientQuery: ObjectGraphType
             .ToList();
 
         // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
-        // options from them, so siblings never share one mutable object (AB#11212).
+        // options from them, so siblings never share one mutable object.
         var queryArguments = arg.ReadQueryOptionsArguments();
         SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
             queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
@@ -200,7 +200,7 @@ public sealed class RtTransientQuery: ObjectGraphType
             .ToList();
 
         // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
-        // options from them, so siblings never share one mutable object (AB#11212).
+        // options from them, so siblings never share one mutable object.
         var queryArguments = arg.ReadQueryOptionsArguments();
         SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
             queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
