@@ -34,6 +34,8 @@ public class ModelsControllerExportCallerTests
 
     public ModelsControllerExportCallerTests()
     {
+        var systemContext = A.Fake<Meshmakers.Octo.Runtime.Contracts.MongoDb.ISystemContext>();
+        A.CallTo(() => systemContext.IsTenantRegisteredAsync("test-tenant")).Returns(true);
         _controller = new ModelsController(
             A.Fake<IDistributedCacheService>(),
             _exportByQuery,
@@ -43,7 +45,7 @@ public class ModelsControllerExportCallerTests
             A.Fake<ICommandClient<ImportCkBatchCommandRequest>>(),
             A.Fake<ICatalogService>(),
             A.Fake<ICkJsonSerializer>(),
-            A.Fake<Meshmakers.Octo.Runtime.Contracts.MongoDb.ISystemContext>(),
+            systemContext,
             A.Fake<Meshmakers.Octo.Runtime.Contracts.CkModelMigrations.ICkModelUpgradeService>(),
             A.Fake<Meshmakers.Octo.Runtime.Contracts.CkModelMigrations.ICkModelMigrationService>(),
             A.Fake<ICkModelLibraryStatusService>(),

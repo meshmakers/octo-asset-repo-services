@@ -139,6 +139,8 @@ public class ModelsController : ControllerBase
                 return Unauthorized(new OperationFailedErrorDto(ExportCallerRequiredMessage));
             }
 
+            await EnsureTenantExistsAsync(tenantId);
+
             var args = new ExportRtByQueryCommandRequest(tenantId, exportModelRequestByQueryDto.QueryId)
             {
                 InitiatedBySubjectId = caller.SubjectId,
@@ -190,6 +192,8 @@ public class ModelsController : ControllerBase
             {
                 return Unauthorized(new OperationFailedErrorDto(ExportCallerRequiredMessage));
             }
+
+            await EnsureTenantExistsAsync(tenantId);
 
             var args = new ExportRtByDeepGraphCommandRequest(tenantId,
                 exportModelRequestByDeepGraphDto.OriginRtIds,
@@ -249,6 +253,19 @@ public class ModelsController : ControllerBase
         return true;
     }
 
+    /// <summary>
+    ///     Throws the tenant-not-found that the tenant gate answers with 404/403, before an action that only enqueues a
+    ///     job caches or sends anything. Reads the registry only: resolving the tenant context would import
+    ///     CK models into the tenant, and a failure there would refuse a job the tenant gets today.
+    /// </summary>
+    private async Task EnsureTenantExistsAsync(string tenantId)
+    {
+        if (!await _systemContext.IsTenantRegisteredAsync(tenantId))
+        {
+            throw TenantException.TenantDoesNotExist(tenantId);
+        }
+    }
+
     // POST: {tenantId}/v1/Models/ImportRt
     /// <summary>
     ///     Imports a runtime model
@@ -300,6 +317,8 @@ public class ModelsController : ControllerBase
             {
                 return Unauthorized(new OperationFailedErrorDto("The caller identity is required to import runtime data"));
             }
+
+            await EnsureTenantExistsAsync(tenantId);
 
             var cacheKey = await AddFileToCache(tenantId, file);
             // AB#8705: the principal kind (person or client) travels along, so types with a writeAccess block
