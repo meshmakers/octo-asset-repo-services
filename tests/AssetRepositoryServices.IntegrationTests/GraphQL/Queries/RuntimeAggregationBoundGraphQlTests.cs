@@ -476,7 +476,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
             case EntryPoint.PersistedGrouping:
                 var create = await _fixture.ExecuteGraphQlAsync($$"""
                     mutation { runtime { systemGroupingAggregationRtQuerys { create(entities: [{
-                      name: "AB8917Grouping-{{groupBy}}-{{Guid.NewGuid():N}}"
+                      name: "AggregationBoundGrouping-{{groupBy}}-{{Guid.NewGuid():N}}"
                       queryCkTypeId: "{{MeteringPointCkTypeId}}"
                       groupingColumns: ["{{groupBy}}"]
                       columns: [{ attributePath: "meterReading", aggregationType: SUM }]
