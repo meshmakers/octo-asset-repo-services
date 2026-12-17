@@ -16,11 +16,13 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
+using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.CkModelMigrations;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Meshmakers.Octo.Services.Infrastructure;
 using Meshmakers.Octo.Services.Infrastructure.Authorization;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
@@ -145,6 +147,9 @@ public class TenantNotFoundGatePipelineTests
         { "POST", "/{0}/v1/Models/CheckUpgrade" },
         { "POST", "/{0}/v1/Models/ImportFromCatalogBatch" },
         { "GET", "/{0}/v1/Models/Model/MigrationHistory" },
+        { "POST", "/{0}/v1/Models/ExportRtByQuery" },
+        { "POST", "/{0}/v1/Models/ExportRtByDeepGraph" },
+        { "POST", "/{0}/v1/Models/ImportRt?importStrategy=Upsert" },
         { "GET", "/{0}/v1/LargeBinaries?largeBinaryId=65a000000000000000000001" }
     };
 
@@ -192,6 +197,40 @@ public class TenantNotFoundGatePipelineTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // The actions that only enqueue a job: the missing tenant is found before anything is cached or sent.
+
+    public static TheoryData<string> JobRoutes =>
+    [
+        "/{0}/v1/Models/ExportRtByQuery",
+        "/{0}/v1/Models/ExportRtByDeepGraph",
+        "/{0}/v1/Models/ImportRt?importStrategy=Upsert"
+    ];
+
+    [Theory]
+    [MemberData(nameof(JobRoutes))]
+    public async Task Rest_JobActionOnADeletedTenant_CachesAndEnqueuesNothing(string route)
+    {
+        await using var host = await NotFoundHost.StartAsync();
+
+        await host.SendRestAsync("POST", route, Deleted, Deleted);
+        await host.SendRestAsync("POST", route, Deleted, Other);
+
+        host.EnqueuedJobs.Should().BeEmpty();
+        A.CallTo(host.DistributedCache).MustNotHaveHappened();
+    }
+
+    [Theory]
+    [MemberData(nameof(JobRoutes))]
+    public async Task Rest_JobActionOnAnExistingTenant_EnqueuesTheJob(string route)
+    {
+        await using var host = await NotFoundHost.StartAsync();
+
+        var response = await host.SendRestAsync("POST", route, Existing, Existing);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await host.DescribeAsync(response));
+        host.EnqueuedJobs.Should().Equal(Existing);
+    }
+
     // ---- host ------------------------------------------------------------------------------------
 
     private sealed class ProbeQuery : ObjectGraphType
@@ -225,7 +264,7 @@ public class TenantNotFoundGatePipelineTests
             {
                 new("client_id", "test-client"), new("sub", "user-1"),
                 new(InfrastructureCommon.ClaimScope, "octo_api"),
-                // The model-changing actions (ImportCk, ImportFromCatalog, ImportFromCatalogBatch) need this role.
+                // The model-changing actions (ImportCk, ImportRt, ImportFromCatalog, ImportFromCatalogBatch) need it.
                 new("role", CommonConstants.DataModelManagementRole)
             };
             if (Request.Headers.TryGetValue(TenantHeader, out var tenant) && tenant.Count > 0)
@@ -254,6 +293,20 @@ public class TenantNotFoundGatePipelineTests
         }
 
         public Exception? LastUnhandled { get; private set; }
+
+        /// <summary>The tenants a job was requested for, in order.</summary>
+        public List<string> EnqueuedJobs { get; } = [];
+
+        public IDistributedCacheService DistributedCache => _app.Services.GetRequiredService<IDistributedCacheService>();
+
+        /// <summary>The bot service behind the bus: creates the job, or fails for a tenant it cannot open.</summary>
+        private Task<JobCreatedResponse> EnqueueJob(string tenantId)
+        {
+            EnqueuedJobs.Add(tenantId);
+            return _registered.Contains(tenantId) && !string.Equals(tenantId, Broken, StringComparison.OrdinalIgnoreCase)
+                ? Task.FromResult(new JobCreatedResponse("job-1"))
+                : Task.FromException<JobCreatedResponse>(new InvalidCastException("job creation failed"));
+        }
 
         /// <summary>What the response was, for the failure message of an assertion.</summary>
         public async Task<string> DescribeAsync(HttpResponseMessage response)
@@ -396,6 +449,21 @@ public class TenantNotFoundGatePipelineTests
             A.CallTo(() => catalog.IsExistingAsync(A<CkModelId>._, A<object?>._)).Returns(true);
             builder.Services.AddSingleton(catalog);
 
+            // ExportRtByQuery, ExportRtByDeepGraph, ImportRt: the bus commands that create the job.
+            var exportByQuery = A.Fake<ICommandClient<ExportRtByQueryCommandRequest>>();
+            A.CallTo(() => exportByQuery.GetResponse<JobCreatedResponse>(A<ExportRtByQueryCommandRequest>._))
+                .ReturnsLazily(call => state.Host!.EnqueueJob(call.GetArgument<ExportRtByQueryCommandRequest>(0)!.TenantId));
+            builder.Services.AddSingleton(exportByQuery);
+            var exportByDeepGraph = A.Fake<ICommandClient<ExportRtByDeepGraphCommandRequest>>();
+            A.CallTo(() => exportByDeepGraph.GetResponse<JobCreatedResponse>(A<ExportRtByDeepGraphCommandRequest>._))
+                .ReturnsLazily(call =>
+                    state.Host!.EnqueueJob(call.GetArgument<ExportRtByDeepGraphCommandRequest>(0)!.TenantId));
+            builder.Services.AddSingleton(exportByDeepGraph);
+            var importRt = A.Fake<ICommandClient<ImportRtCommandRequest>>();
+            A.CallTo(() => importRt.GetResponse<JobCreatedResponse>(A<ImportRtCommandRequest>._))
+                .ReturnsLazily(call => state.Host!.EnqueueJob(call.GetArgument<ImportRtCommandRequest>(0)!.TenantId));
+            builder.Services.AddSingleton(importRt);
+
             // GraphQL: the real executor in front of a schema context stand-in.
             var schemaContext = A.Fake<ISchemaContext>();
             A.CallTo(() => schemaContext.GetOrCreateAsync(A<string>._)).ReturnsLazily((string id) =>
@@ -428,6 +496,8 @@ public class TenantNotFoundGatePipelineTests
                     InfrastructureCommon.OidcAuthenticationScheme, null);
             builder.Services.AddAuthorization(o => o.AddAssetRepositoryPolicies());
             builder.Services.AddOctoTenantRoleAuthorization();
+            // ImportRtPolicy: without its handler every ImportRt call is a 403 before the action runs.
+            AnyTenantRoleAuthorizationHandler.Register(builder.Services);
 
             var app = builder.Build();
 
@@ -485,9 +555,12 @@ public class TenantNotFoundGatePipelineTests
             var request = Request(new HttpMethod(method), string.Format(route, routeTenant), tokenTenant);
             if (method == "POST")
             {
-                request.Content = route[(route.LastIndexOf('/') + 1)..] switch
+                request.Content = route[(route.LastIndexOf('/') + 1)..].Split('?')[0] switch
                 {
-                    "ImportCk" or "ValidateCk" => ModelFile(),
+                    "ImportCk" or "ValidateCk" or "ImportRt" => ModelFile(),
+                    "ExportRtByQuery" => Json("{\"queryId\":\"65a000000000000000000001\"}"),
+                    "ExportRtByDeepGraph" => Json(
+                        "{\"originCkTypeId\":\"Test/Customer\",\"originRtIds\":[\"65a000000000000000000001\"]}"),
                     "ResolveDependenciesBatch" => Json("[]"),
                     "ImportFromCatalogBatch" => Json("{\"catalogName\":\"catalog\",\"modelIds\":[\"Model-1.0.0\"]}"),
                     _ => Json("{\"catalogName\":\"catalog\",\"modelId\":\"Model-1.0.0\"}")

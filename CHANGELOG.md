@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AB#11230 Fix: `Models/ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt` answer a tenant that does not exist with the
+  tenant gate's 404 (caller of that tenant) / 403 (other caller) instead of 500. They check the tenant registry before
+  they cache a file or enqueue a job; existing tenants are unaffected (`docs/api-controllers.md`).
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`
@@ -9,8 +12,7 @@
 - AB#11140 Fix: `Models/*` REST actions and `LargeBinaries` `GET` answer a tenant that does not exist (never created or
   deleted) with the tenant gate's 404 (caller of that tenant) / 403 (other caller) instead of 500 with
   `InternalServerErrorDto`; their catch-alls let the tenant-not-found pass to the gate. `Models/{modelName}/MigrationHistory`
-  answers the same 404/403 instead of 200 with an empty history. Not covered yet:
-  `ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`, which only enqueue a job (`docs/api-controllers.md`).
+  answers the same 404/403 instead of 200 with an empty history (`docs/api-controllers.md`).
 - AB#10604 New: GraphQL runtime-entity queries read only the attributes their selection set asks for. The new
   `AttributeSelectionMapper` (`GraphQL/Utils`) maps the selection of `items`, `nodes` and `edges.node` - with aliases,
   named fragments and inline fragments, for every object type of a union or interface - to the engine's attribute
