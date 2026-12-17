@@ -19,7 +19,8 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Graph
 /// <summary>
 ///     AB#8917: the aggregation bounds <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> and
 ///     <c>RuntimeQueryGuard:MaxGroups</c> at the GraphQL API, per mode and per entry point (transient and stored
-///     aggregation queries, top-level entity connections, nested association connections). Enforce refuses with
+///     aggregation queries, top-level entity connections, nested association connections - their value is not exposed yet,
+///     AB#11257). Enforce refuses with
 ///     <c>ASSET1009</c>, Warn runs and counts, Off is unchanged. The entity cap is proven with the MongoDB profiler: the
 ///     refused aggregation reads at most the limit + 1 documents.
 /// </summary>
@@ -32,6 +33,12 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
 {
     private const string MeteringPointCkTypeId = "AssetRepositoryIntegrationTest/MeteringPoint";
     private const int MeteringPointCount = 8;
+
+    // MeteringPoint derives from Asset, the collection root, so its documents live in Asset's collection.
+    private const string MeteringPointCollection = "RtEntity_AssetRepositoryIntegrationTestAsset";
+    private const string ReadingCkTypeId = "AssetRepositoryIntegrationTest/VehicleReading";
+    private const string ReadingCollection = "RtEntity_AssetRepositoryIntegrationTestVehicleReading";
+    private const int ReadingCount = 4;
 
     private readonly GraphQlTestFixture _fixture;
     private readonly ITestOutputHelper _output;
@@ -202,7 +209,8 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         if (mode == RuntimeQueryGuardMode.Enforce)
         {
             AssertAggregationLimitError(result, "Entities", 3, "RuntimeQueryGuard:MaxAggregationEntityCount");
-            loaded.Should().BeLessThanOrEqualTo(4, "the refused load stops after the limit + 1 documents");
+            loaded.Should().BeInRange(1, 4,
+                "the refused load reads metering points and stops after the limit + 1 documents");
         }
         else
         {
@@ -244,6 +252,61 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         var within = await _fixture.ExecuteGraphQlAsync(query);
         within.Errors.Should().BeNullOrEmpty();
         _fixture.SerializeGraphQl(within).Should().Contain($"\"count\":{MeteringPointCount}");
+    }
+
+    [Theory]
+    [InlineData(RuntimeQueryGuardMode.Off)]
+    [InlineData(RuntimeQueryGuardMode.Warn)]
+    [InlineData(RuntimeQueryGuardMode.Enforce)]
+    public async Task NestedAssociationConnectionAggregation_IsBoundedButItsValueIsNotExposed(
+        RuntimeQueryGuardMode mode)
+    {
+        // The nested association connection computes its aggregation inside the request's RuntimeAggregationBound
+        // scope (Enforce refuses with ASSET1009, Warn counts), but does not pass the value on
+        // (ConnectionUtils.ToNestedOctoConnection), so 'aggregation' is null where it runs: known gap, Bug AB#11257.
+        // When that is fixed, the null assertion fails here and the test must assert the value instead - the bound
+        // assertions stay. Car …0001 has two readings, above MaxAggregationEntityCount 1.
+        _options.Mode = mode;
+        _options.MaxAggregationEntityCount = 1;
+        var query = $$"""
+            { runtime { assetRepositoryIntegrationTestCar(first: 10) { items { rtId
+                children(ckTypeIds: ["{{ReadingCkTypeId}}"], first: 10,
+                  aggregations: { countAttributePaths: ["readingValue"] }) { aggregation { count } } } } } }
+            """;
+
+        var (result, loaded) = await ProfiledAsync(query, ReadingCollection);
+        _output.WriteLine($"mode {mode}: loaded {loaded} reading documents");
+
+        loaded.Should().BeLessThanOrEqualTo(ReadingCount,
+            "the nested connection reads at most the readings of its pages, never an unbounded set");
+        if (mode == RuntimeQueryGuardMode.Enforce)
+        {
+            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1009");
+            var parameters = Parameters(result.Errors!.First());
+            parameters["ckTypeId"].Should().Be(ReadingCkTypeId);
+            parameters["limitKind"].Should().Be("Entities");
+            parameters["limit"].Should().Be(1);
+            Measurements("entities").Should().NotBeEmpty().And
+                .OnlyContain(m => Equals(m[RuntimeQueryGuardMetrics.ModeLabel], "enforce"));
+            return;
+        }
+
+        result.Errors.Should().BeNullOrEmpty();
+        var cars = JObject.Parse(_fixture.SerializeGraphQl(result))
+            .SelectToken("data.runtime.assetRepositoryIntegrationTestCar.items")!.ToList();
+        cars.Should().NotBeEmpty();
+        cars.Select(c => c.SelectToken("children.aggregation"))
+            .Should().OnlyContain(a => a == null || a.Type == JTokenType.Null,
+                "the nested aggregation value is not exposed yet (AB#11257)");
+        if (mode == RuntimeQueryGuardMode.Off)
+        {
+            Measurements("entities").Should().BeEmpty();
+        }
+        else
+        {
+            Measurements("entities").Should().NotBeEmpty().And
+                .OnlyContain(m => Equals(m[RuntimeQueryGuardMetrics.CkTypeLabel], ReadingCkTypeId));
+        }
     }
 
     [Fact]
@@ -392,11 +455,11 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     }
 
     /// <summary>
-    ///     Runs <paramref name="query" /> with the MongoDB profiler on and returns the documents read from the entity
-    ///     collections whose name matches <paramref name="collectionPattern" />.
+    ///     Runs <paramref name="query" /> with the MongoDB profiler on and returns the documents read from
+    ///     <paramref name="collection" /> (sum of <c>nreturned</c> of its profiled commands and getMores).
     /// </summary>
     private async Task<(ExecutionResult Result, long Loaded)> ProfiledAsync(string query,
-        string collectionPattern = "RtEntity_.*MeteringPoint")
+        string collection = MeteringPointCollection)
     {
         var database = new MongoClient(_fixture.GetConnectionString()).GetDatabase(_fixture.SystemDatabaseName);
         await database.RunCommandAsync<BsonDocument>(new BsonDocument("profile", 0));
@@ -412,11 +475,19 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
             await database.RunCommandAsync<BsonDocument>(new BsonDocument("profile", 0));
         }
 
-        var pattern = "^" + Regex.Escape(database.DatabaseNamespace.DatabaseName + ".") + collectionPattern;
+        var databasePrefix = database.DatabaseNamespace.DatabaseName + ".";
         var entries = await database.GetCollection<BsonDocument>("system.profile")
-            .Find(Builders<BsonDocument>.Filter.Regex("ns", new BsonRegularExpression(pattern)))
+            .Find(Builders<BsonDocument>.Filter.Regex("ns",
+                new BsonRegularExpression("^" + Regex.Escape(databasePrefix + "RtEntity_"))))
             .ToListAsync();
-        var loaded = entries.Sum(e => e.GetValue("nreturned", 0).ToInt64());
+        foreach (var group in entries.GroupBy(e => e.GetValue("ns", "").AsString))
+        {
+            _output.WriteLine(
+                $"profiled {group.Key}: {group.Count()} op(s), nreturned {group.Sum(e => e.GetValue("nreturned", 0).ToInt64())}");
+        }
+
+        var loaded = entries.Where(e => e.GetValue("ns", "").AsString == databasePrefix + collection)
+            .Sum(e => e.GetValue("nreturned", 0).ToInt64());
         return (result, loaded);
     }
 }

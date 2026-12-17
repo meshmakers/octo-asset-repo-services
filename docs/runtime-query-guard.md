@@ -245,7 +245,8 @@ runtime-entity aggregation of a GraphQL request:
 
 - `MaxAggregationEntityCount`: the most entities one aggregation may load - scalar and grouping, the `rows` of a
   persisted or transient aggregation / grouping aggregation query, and `aggregation` / `fieldAggregations` of an entity
-  connection, top-level and nested (AB#10286).
+  connection, top-level and nested (AB#10286). Known gap: the nested association connection computes its aggregation
+  under the bound but answers `aggregation` as `null` (Bug AB#11257, `ConnectionUtils.ToNestedOctoConnection`).
 - `MaxGroups`: the most groups one grouping aggregation may yield - `fieldAggregations` (`groupBy`) of an entity
   connection and the rows of a grouping aggregation query. `first`/`offset` page those groups and `totalCount` is the
   number of groups; no path builds more than `MaxGroups` groups in `Enforce`.
