@@ -287,23 +287,39 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     public async Task TopLevelEntityConnectionAggregationAboveMaxEntities_IsRefusedFromABoundedLoad()
     {
         // The aggregation of an entity connection is computed from the loaded page; the page is bounded by
-        // 'first' and the aggregation by MaxAggregationEntityCount.
+        // 'first' and the aggregation by MaxAggregationEntityCount. 'first' (5) lies between the limit (3) and the
+        // number of matches (8). The page load reads at most first + 1 documents (one more to tell whether a next
+        // page exists): 6, while an unpaged load reads all 8 (counter case below).
+        const int pageSize = 5;
+        const int limit = 3;
         _options.Mode = RuntimeQueryGuardMode.Enforce;
-        _options.MaxAggregationEntityCount = 3;
-        const string query = """
-            { runtime { assetRepositoryIntegrationTestMeteringPoint(first: 10, aggregations: { countAttributePaths: ["meterReading"] }) { aggregation { count } } } }
-            """;
+        _options.MaxAggregationEntityCount = limit;
+        var query = PagedCountQuery(pageSize);
 
         var (result, loaded) = await ProfiledAsync(query);
 
-        AssertAggregationLimitError(result, "Entities", 3, "RuntimeQueryGuard:MaxAggregationEntityCount");
-        loaded.Should().BeLessThanOrEqualTo(MeteringPointCount, "the page load is bounded by 'first'");
+        AssertAggregationLimitError(result, "Entities", limit, "RuntimeQueryGuard:MaxAggregationEntityCount");
+        loaded.Should().BeInRange(1, pageSize + 1, "the page load is bounded by 'first' (+1 for the next-page check)");
         Measurements("entities").Should().ContainSingle();
 
+        // Counter case: with a page larger than the matches the profiler sees every matching document, so the
+        // assertion above tells a bounded load from an unbounded one.
+        _options.Mode = RuntimeQueryGuardMode.Off;
+        var (unbounded, loadedUnbounded) = await ProfiledAsync(PagedCountQuery(MeteringPointCount + 2));
+        unbounded.Errors.Should().BeNullOrEmpty();
+        loadedUnbounded.Should().Be(MeteringPointCount);
+
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
         _options.MaxAggregationEntityCount = MeteringPointCount;
         var within = await _fixture.ExecuteGraphQlAsync(query);
         within.Errors.Should().BeNullOrEmpty();
-        _fixture.SerializeGraphQl(within).Should().Contain($"\"count\":{MeteringPointCount}");
+        _fixture.SerializeGraphQl(within).Should().Contain($"\"count\":{pageSize}",
+            "below the limit the aggregation covers the loaded page");
+        return;
+
+        static string PagedCountQuery(int first) =>
+            "{ runtime { assetRepositoryIntegrationTestMeteringPoint(first: " + first +
+            ", aggregations: { countAttributePaths: [\"meterReading\"] }) { aggregation { count } } } }";
     }
 
     [Theory]
