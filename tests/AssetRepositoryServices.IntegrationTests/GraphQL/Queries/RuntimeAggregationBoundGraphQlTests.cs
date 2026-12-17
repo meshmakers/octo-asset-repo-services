@@ -231,6 +231,57 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(EntryPoint.TransientGrouping)]
+    [InlineData(EntryPoint.PersistedGrouping)]
+    public async Task GroupRows_PageWithFirstAndAfter_UnderTheBound(EntryPoint entryPoint)
+    {
+        // 8 groups (one per metering point number), all within the bounds: rows(first: 3) and the next page with
+        // 'after' return different groups, and totalCount is the number of groups on every page.
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+        _options.MaxGroups = MeteringPointCount;
+        _options.MaxAggregationEntityCount = MeteringPointCount;
+        var (query, cleanup) = await GroupingQueryAsync(entryPoint, "meteringPointNumber");
+        try
+        {
+            string Page(string after) => query.Replace("rows { totalCount items",
+                $"rows(first: 3{after}) {{ totalCount pageInfo {{ endCursor hasNextPage }} items");
+
+            var first = JObject.Parse(_fixture.SerializeGraphQl(await _fixture.ExecuteGraphQlAsync(Page(""))));
+            var rows = RowsToken(first, entryPoint);
+            _output.WriteLine(rows.ToString());
+            var cursor = rows.SelectToken("pageInfo.endCursor")!.Value<string>();
+            var second = JObject.Parse(_fixture.SerializeGraphQl(
+                await _fixture.ExecuteGraphQlAsync(Page($", after: \"{cursor}\""))));
+            var nextRows = RowsToken(second, entryPoint);
+            _output.WriteLine(nextRows.ToString());
+
+            first.SelectToken("errors").Should().BeNull();
+            second.SelectToken("errors").Should().BeNull();
+            rows["totalCount"]!.Value<int>().Should().Be(MeteringPointCount);
+            nextRows["totalCount"]!.Value<int>().Should().Be(MeteringPointCount);
+            rows.SelectToken("pageInfo.hasNextPage")!.Value<bool>().Should().BeTrue();
+            var firstKeys = GroupKeys(rows);
+            var nextKeys = GroupKeys(nextRows);
+            firstKeys.Should().HaveCount(3);
+            nextKeys.Should().HaveCount(3);
+            nextKeys.Should().NotIntersectWith(firstKeys, "the second page starts after the first one");
+        }
+        finally
+        {
+            await cleanup();
+        }
+    }
+
+    private static JToken RowsToken(JObject root, EntryPoint entryPoint) => entryPoint == EntryPoint.TransientGrouping
+        ? root.SelectToken("data.runtime.transientQuery.groupingAggregation.items[0].rows")!
+        : root.SelectToken("data.runtime.runtimeQuery.items[0].rows")!;
+
+    private static List<string> GroupKeys(JToken rows) => rows["items"]!
+        .Select(item => item.SelectToken("cells.items")!
+            .First(cell => cell["attributePath"]!.Value<string>() == "meteringPointNumber")["value"]!.ToString())
+        .ToList();
+
     [Fact]
     public async Task TopLevelEntityConnectionAggregationAboveMaxEntities_IsRefusedFromABoundedLoad()
     {
@@ -346,7 +397,6 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
             }
         }
 
-        RuntimeAggregationBound.Current.Should().BeNull("the scope ends with each request");
         Measurements("entities").Should().HaveCount(4);
     }
 

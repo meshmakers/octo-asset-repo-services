@@ -128,6 +128,8 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
+            // The groups of a grouping aggregation are paged in memory after the read (the read itself is unpaged).
+            var groupOffset = offset;
             var first = context.First;
             // Every field works on its own options (AB#11212): the aggregation specs, attribute selection and
             // navigation filter mode of these rows never reach a sibling field's read, and theirs never reach this one.
@@ -232,7 +234,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
 
                 var fieldAggregationResults = resultSet.FieldAggregationResult.ToList();
                 var totalCount = fieldAggregationResults.Count;
-                var currentOffset = offset.GetValueOrDefault(0);
+                var currentOffset = groupOffset.GetValueOrDefault(0);
 
                 // Apply paging to field aggregation results
                 var pagedResults = fieldAggregationResults
