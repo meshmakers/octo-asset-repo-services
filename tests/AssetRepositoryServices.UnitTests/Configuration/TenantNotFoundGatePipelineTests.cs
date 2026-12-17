@@ -299,7 +299,11 @@ public class TenantNotFoundGatePipelineTests
 
         public IDistributedCacheService DistributedCache => _app.Services.GetRequiredService<IDistributedCacheService>();
 
-        /// <summary>The bot service behind the bus: creates the job, or fails for a tenant it cannot open.</summary>
+        /// <summary>
+        ///     Stands in for the bot service. It fails for a missing tenant and for <see cref="Broken" />, so a request that
+        ///     gets this far is visible as a 500; the real service accepts an export job for a missing tenant, and the job
+        ///     then fails.
+        /// </summary>
         private Task<JobCreatedResponse> EnqueueJob(string tenantId)
         {
             EnqueuedJobs.Add(tenantId);
