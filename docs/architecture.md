@@ -169,7 +169,7 @@ N:M associations are exposed as query columns with `::totalCount` (INT64) and `:
   (`AccessErrors_RedactTheWholeSelectorValue_*`, all three factory methods), `StoredQueryHiddenAttributeTests.SelectorValueWithBrackets_*`,
   `StoredQueryHiddenAttributeTests.SelectorValueWithOpenQuoteAtLastBracket_*`.
 - All GraphQL types must be thread-safe (they're cached and reused)
-- **Query options are never shared between fields (AB#11212).** `RtEntityQueryOptions` is mutable: the builder calls
+- **Query options are never shared between fields.** `RtEntityQueryOptions` is mutable: the builder calls
   (`FieldFilter`, `AggregateResult`, `SelectAttributes`, `UseNavigationFilterMode`) and `RtPathEvaluator` (which takes
   association meta filters out of `FieldFilters`) change it in place. A parent resolver that hands options to its
   child fields (`RtTransientQuery` → `RtTransientQueryDtoType`, `RuntimeModelQuery` → `RtQueryDtoType`) therefore keeps

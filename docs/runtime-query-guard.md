@@ -202,7 +202,7 @@ Warning (one per unbounded query, ids only, never a token, a user name or the su
 `client_id`, `none` when missing):
 
 ```
-Unbounded runtime-entity query (NoFirst) on CK type Basic.Energy/EdaMessage-1 in tenant sbeg: requested first (null),
+Unbounded runtime-entity query (NoFirst) on CK type Basic.Energy/EdaMessage-1 in tenant demo: requested first (null),
 keys (null), limit 1000, entry point TypedEntities, operation ListMessages, client octo-mcp, mode warn,
 error id 3f2c…
 ```
@@ -237,7 +237,7 @@ inside an entity the message starts with `The to-many navigation '<field path>' 
 parent. ASSET1007 belongs to
 the ASSET error family until a coded error contract exists; it moves there then.
 
-## Aggregation bounds (AB#8917)
+## Aggregation bounds
 
 An aggregation is computed in the asset repository from the entities the engine loads (`CalculateAggregations` of
 engine-mongodb; MongoDB `$group` push-down is a follow-up). Two bounds keep that load and its result small, for every
@@ -245,11 +245,13 @@ runtime-entity aggregation of a GraphQL request:
 
 - `MaxAggregationEntityCount`: the most entities one aggregation may load - scalar and grouping, the `rows` of a
   persisted or transient aggregation / grouping aggregation query, and `aggregation` / `fieldAggregations` of an entity
-  connection, top-level and nested (AB#10286). Known gap: the nested association connection computes its aggregation
-  under the bound but answers `aggregation` as `null` (Bug AB#11257, `ConnectionUtils.ToNestedOctoConnection`).
+  connection, top-level and nested. Known gap: the nested association connection computes its aggregation under the
+  bound but answers `aggregation` as `null` (`ConnectionUtils.ToNestedOctoConnection` passes no aggregation result).
 - `MaxGroups`: the most groups one grouping aggregation may yield - `fieldAggregations` (`groupBy`) of an entity
-  connection and the rows of a grouping aggregation query. `first`/`offset` page those groups and `totalCount` is the
-  number of groups; no path builds more than `MaxGroups` groups in `Enforce`.
+  connection and the rows of a grouping aggregation query. On the rows of a grouping aggregation query (persisted and
+  transient) `first`/`after` page the groups and `totalCount` is the number of groups. On an entity connection
+  `first`/`after` page the entities, and `aggregation` / `fieldAggregations` are computed from the entities of that
+  page. In `Enforce` no path builds more than `MaxGroups` + 1 groups.
 
 | Mode | Aggregation above a bound |
 |---|---|
@@ -263,21 +265,21 @@ nested connection of that request uses them and no other request sees them. The 
 the query and checks the loaded entities and the groups before it computes a value. Callers of the engine without a
 scope - in-process calls of the asset repository, and other engine-direct callers such as the MCP tools - fall back to
 the host's `RuntimeReadGuard` (`MaxResultTake`, `MaxGroups`; engine-mongodb `docs/runtime-read-guard.md`) and without
-one are not bounded, as before (known gap: the MCP interim pre-count AB#10356 stays until the MCP tools use the engine
+one are not bounded, as before (known gap: the MCP tools keep their interim pre-count until they use the engine
 bound).
 
 The default entity bound is 10000 rather than 100000: the aggregation load reads only the aggregated and group-by
-attributes when every path is a root attribute (AB#10604); any other path and the aggregations of entity connections read
+attributes when every path is a root attribute; any other path and the aggregations of entity connections read
 whole documents.
 
-The Secret-attribute checks (AB#5533, `Query.AddFieldAggregation`) and data permissions run before the bound: a Secret
+The Secret-attribute checks (`Query.AddFieldAggregation`) and data permissions run before the bound: a Secret
 attribute is never aggregatable, also within the limits.
 
 Warning (ids only, as for unbounded queries):
 
 ```
 Runtime-entity aggregation above its groups limit 1000 (found at least 1001) on CK type Basic.Energy/EdaMessage in
-tenant sbeg, client octo-mcp, mode enforce, refused True (AB#8917)
+tenant demo, client octo-mcp, mode enforce, refused True (...)
 ```
 
 Counter `octo.asset.runtime_query.aggregation_above_limit` (Prometheus: `octo_asset_runtime_query_aggregation_above_limit_total`),
@@ -342,9 +344,10 @@ within the entity limit. Mapped in `ResolveConnectionContextExtensions` and the 
   (`Car.children` to-many, `VehicleReading.parent` to-one, generic targets/definitions, and a test that every
   connection of entities inside an entity in the real schema is wrapped; indirect count-only forms,
   aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
-- Aggregation bounds (AB#8917): integration
+- Aggregation bounds: integration
   `tests/AssetRepositoryServices.IntegrationTests/GraphQL/Queries/RuntimeAggregationBoundGraphQlTests.cs` (groups above
   `MaxGroups` per mode on transient, persisted and entity-connection groupings; results within the limits equal to `Off`;
+  group rows paged with `first`/`after` on transient and persisted groupings;
   the entity bound with the MongoDB profiler's loaded-document count; the top-level entity connection;
   parallel requests with their own scope; Secret attributes still refused); engine-mongodb `RuntimeAggregationBoundTests`.
 - Page past the end: unit `ConnectionPastTheEndTests`, integration `PagePastTheEndTests` (every nested form with a
