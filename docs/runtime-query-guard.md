@@ -272,6 +272,10 @@ The default entity bound is 10000 rather than 100000: the aggregation load reads
 attributes when every path is a root attribute; any other path and the aggregations of entity connections read
 whole documents.
 
+The aggregation of an entity connection is computed from its loaded page, so its load is capped by `first`, which the
+same guard bounds by `MaxPageSize` (above it Enforce refuses with ASSET1007). Enforce refuses such an aggregation above
+`MaxAggregationEntityCount` (ASSET1009) only after loading the page, up to `MaxPageSize` documents.
+
 The Secret-attribute checks (`Query.AddFieldAggregation`) and data permissions run before the bound: a Secret
 attribute is never aggregatable, also within the limits.
 

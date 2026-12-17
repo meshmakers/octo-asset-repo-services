@@ -46,6 +46,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     private readonly RuntimeQueryGuardMode _previousMode;
     private readonly int _previousMaxGroups;
     private readonly int _previousMaxEntities;
+    private readonly int _previousMaxPageSize;
     private readonly MeterListener _listener = new();
     private readonly List<Dictionary<string, object?>> _measurements = [];
 
@@ -59,6 +60,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         _previousMode = _options.Mode;
         _previousMaxGroups = _options.MaxGroups;
         _previousMaxEntities = _options.MaxAggregationEntityCount;
+        _previousMaxPageSize = _options.MaxPageSize;
 
         var meterFactory = fixture.Provider!.GetRequiredService<IMeterFactory>();
         _listener.InstrumentPublished = (instrument, listener) =>
@@ -104,6 +106,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         _options.Mode = _previousMode;
         _options.MaxGroups = _previousMaxGroups;
         _options.MaxAggregationEntityCount = _previousMaxEntities;
+        _options.MaxPageSize = _previousMaxPageSize;
     }
 
     [Fact]
@@ -289,7 +292,7 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         // The aggregation of an entity connection is computed from the loaded page; the page is bounded by
         // 'first' and the aggregation by MaxAggregationEntityCount. 'first' (5) lies between the limit (3) and the
         // number of matches (8). The page load reads at most first + 1 documents (one more to tell whether a next
-        // page exists): 6, while an unpaged load reads all 8 (counter case below).
+        // page exists): 6, while a load bounded by nothing reads all 8 (pair case below).
         const int pageSize = 5;
         const int limit = 3;
         _options.Mode = RuntimeQueryGuardMode.Enforce;
@@ -302,12 +305,24 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         loaded.Should().BeInRange(1, pageSize + 1, "the page load is bounded by 'first' (+1 for the next-page check)");
         Measurements("entities").Should().ContainSingle();
 
-        // Counter case: with a page larger than the matches the profiler sees every matching document, so the
-        // assertion above tells a bounded load from an unbounded one.
+        // The page itself is capped by the same guard: MaxPageSize. Pair case with the same query, 'first' (10) above
+        // the 8 matches: Off with the default MaxPageSize loads all 8 (the profiler sees an unbounded set), Enforce
+        // with MaxPageSize 5 refuses 'first' with ASSET1007 and loads at most MaxPageSize + 1 documents. So the
+        // load of an entity-connection aggregation never exceeds what the guard allows, and Enforce refuses the
+        // aggregation (ASSET1009) only after loading the page.
+        const int maxPageSize = 5;
+        var wideQuery = PagedCountQuery(MeteringPointCount + 2);
         _options.Mode = RuntimeQueryGuardMode.Off;
-        var (unbounded, loadedUnbounded) = await ProfiledAsync(PagedCountQuery(MeteringPointCount + 2));
+        var (unbounded, loadedUnbounded) = await ProfiledAsync(wideQuery);
         unbounded.Errors.Should().BeNullOrEmpty();
         loadedUnbounded.Should().Be(MeteringPointCount);
+
+        _options.Mode = RuntimeQueryGuardMode.Enforce;
+        _options.MaxPageSize = maxPageSize;
+        var (refusedWide, loadedWide) = await ProfiledAsync(wideQuery);
+        refusedWide.Errors.Should().ContainSingle().Which.Code.Should().Be("ASSET1007");
+        loadedWide.Should().BeLessThanOrEqualTo(maxPageSize + 1, "MaxPageSize caps the page the aggregation reads");
+        _options.MaxPageSize = _previousMaxPageSize;
 
         _options.Mode = RuntimeQueryGuardMode.Enforce;
         _options.MaxAggregationEntityCount = MeteringPointCount;
