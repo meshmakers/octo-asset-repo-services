@@ -42,7 +42,18 @@ internal sealed class RuntimeQueryGuardMetrics
     /// </summary>
     public const string UnknownCkType = "unknown";
 
+    /// <summary>
+    ///     AB#8917: aggregations above <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> or <c>RuntimeQueryGuard:MaxGroups</c>,
+    ///     in Warn (run) and Enforce (refused with ASSET1009). Labels as <see cref="UnboundedMetricName" /> plus
+    ///     <c>limit_kind</c> (<c>entities</c>|<c>groups</c>). Prometheus: <c>octo_asset_runtime_query_aggregation_above_limit_total</c>.
+    /// </summary>
+    public const string AggregationAboveLimitMetricName = "octo.asset.runtime_query.aggregation_above_limit";
+
+    /// <inheritdoc cref="TenantLabel" />
+    public const string LimitKindLabel = "limit_kind";
+
     private readonly Counter<long> _unbounded;
+    private readonly Counter<long> _aggregationAboveLimit;
 
     public RuntimeQueryGuardMetrics(IMeterFactory meterFactory)
     {
@@ -52,7 +63,22 @@ internal sealed class RuntimeQueryGuardMetrics
             unit: "{query}",
             description: "Runtime-entity queries at the asset repository API that select items without 'first' or " +
                          "with 'first' above RuntimeQueryGuard:MaxPageSize (AB#8898).");
+        _aggregationAboveLimit = meter.CreateCounter<long>(
+            AggregationAboveLimitMetricName,
+            unit: "{query}",
+            description: "Runtime-entity aggregations at the asset repository API above " +
+                         "RuntimeQueryGuard:MaxAggregationEntityCount or RuntimeQueryGuard:MaxGroups (AB#8917).");
     }
+
+    /// <summary>Counts one aggregation above a bound (<see cref="AggregationAboveLimitMetricName" />).</summary>
+    public void RecordAggregationAboveLimit(string tenantId, string ckTypeId, string? clientId, string mode,
+        string limitKind) =>
+        _aggregationAboveLimit.Add(1,
+            new KeyValuePair<string, object?>(TenantLabel, tenantId),
+            new KeyValuePair<string, object?>(CkTypeLabel, ckTypeId),
+            new KeyValuePair<string, object?>(ClientIdLabel, string.IsNullOrEmpty(clientId) ? UnknownClientId : clientId),
+            new KeyValuePair<string, object?>(ModeLabel, mode),
+            new KeyValuePair<string, object?>(LimitKindLabel, limitKind));
 
     /// <summary>Counts one unbounded query.</summary>
     public void RecordUnbounded(string tenantId, string ckTypeId, string? clientId, string mode) =>

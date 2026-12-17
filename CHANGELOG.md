@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- AB#8917 New: aggregations at the GraphQL API are bounded (Feature AB#10603). Two new keys of the `RuntimeQueryGuard`
+  section: `MaxAggregationEntityCount` (default 10000; `OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) bounds the
+  entities one aggregation loads, `MaxGroups` (default 1000; `OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) the groups of a
+  grouping. They apply to the rows of stored and transient (grouping) aggregation queries and to `aggregation` /
+  `fieldAggregations` of entity and association connections, for every resolver, data loader and nested connection of
+  a request (the engine bound of engine-mongodb AB#8917, set per request by the document executor). Mode `Warn`
+  (default): the query runs unchanged, a warning and the metric `octo.asset.runtime_query.aggregation_above_limit`
+  record it. Mode `Enforce`: refused with the new GraphQL code `ASSET1009` (`parameters`: `ckTypeId`, `limitKind`,
+  `limit`, `setting`; the entity load stops after limit + 1 documents). Mode `Off`: unchanged. Results below the limits
+  are unchanged. Needs octo-construction-kit-engine-mongodb with AB#8917.
+
 - AB#11212 Fix: the fields of a transient or persisted query (`rows`, `aggregations` and every alias of them) each read
   with their own query options. They shared one mutable `RtEntityQueryOptions`, so the field that resolved first left
   its aggregation specs, attribute selection, navigation filter mode or field filters in the next field's read: `rows`

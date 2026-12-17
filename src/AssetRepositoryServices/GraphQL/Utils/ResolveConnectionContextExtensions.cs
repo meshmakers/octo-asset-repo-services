@@ -178,6 +178,12 @@ internal static class ResolveConnectionContextExtensions
             context.Errors.Add(RuntimeQueryTimeoutError.CreateGraphQlError(runtimeQueryTimeout,
                 context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(RuntimeQueryTimeoutError.LogCategory)));
         }
+        else if (RuntimeAggregationLimitError.TryFind(exception, out var aggregationLimit))
+        {
+            // AB#8917: an aggregation above RuntimeQueryGuard:MaxAggregationEntityCount / MaxGroups in Enforce: ASSET1009.
+            context.Errors.Add(RuntimeAggregationLimitError.CreateGraphQlError(aggregationLimit,
+                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(RuntimeAggregationLimitError))));
+        }
         else if (exception is StreamDataReadRoleRequiredException streamDataReadRoleRequired)
         {
             // AB#8559: the stable code of the stream-data read role requirement (Enforce mode).

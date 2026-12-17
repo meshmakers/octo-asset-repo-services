@@ -11,6 +11,7 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
@@ -199,6 +200,42 @@ internal sealed class RuntimeQueryGuard
         _options = options;
         _metrics = metrics;
         _logger = logger;
+    }
+
+    /// <summary>
+    ///     AB#8917: the aggregation bounds of one GraphQL request (set around its execution by
+    ///     <c>TenantDocumentExecutor</c> with <see cref="RuntimeAggregationBound.Use" />, so data loaders and nested
+    ///     connections of the request inherit them and no other request sees them). Off: null, aggregations are not
+    ///     bounded. Warn: an aggregation above <see cref="RuntimeQueryGuardOptions.MaxAggregationEntityCount" /> or
+    ///     <see cref="RuntimeQueryGuardOptions.MaxGroups" /> runs unchanged and is logged and counted. Enforce: the engine
+    ///     refuses it (<see cref="RuntimeAggregationLimitExceededException" />, answered with ASSET1009), logged and counted
+    ///     the same way.
+    /// </summary>
+    internal RuntimeAggregationLimits? CreateAggregationLimits(string tenantId, ClaimsPrincipal? user)
+    {
+        var options = _options.CurrentValue;
+        if (options.Mode == RuntimeQueryGuardMode.Off)
+        {
+            return null;
+        }
+
+        var mode = options.Mode == RuntimeQueryGuardMode.Enforce ? "enforce" : "warn";
+        var clientId = user?.FindFirst("client_id")?.Value;
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
+        return new RuntimeAggregationLimits(options.EffectiveMaxAggregationEntityCount, options.EffectiveMaxGroups,
+            options.Mode == RuntimeQueryGuardMode.Enforce)
+        {
+            OnExceeded = exceeded =>
+            {
+                var limitKind = exceeded.Kind == RuntimeAggregationLimitKind.Groups ? "groups" : "entities";
+                _metrics.RecordAggregationAboveLimit(tenantId, exceeded.CkTypeId, clientId, mode, limitKind);
+                // The caller inventory of the aggregations the switch to Enforce would refuse (AB#8917, AB#8899).
+                _logger.LogWarning(
+                    "Runtime-entity aggregation above its {LimitKind} limit {Limit} (found at least {Found}) on CK type {CkTypeId} in tenant {TenantId}, client {ClientId}, mode {Mode}, refused {Refused} (AB#8917)",
+                    limitKind, exceeded.Limit, exceeded.Found, exceeded.CkTypeId, tenantId, loggedClientId, mode,
+                    exceeded.Refused);
+            }
+        };
     }
 
     /// <summary>

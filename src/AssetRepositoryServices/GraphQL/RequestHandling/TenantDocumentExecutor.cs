@@ -5,7 +5,9 @@ using GraphQL.Validation;
 using GraphQL.Types;
 using GraphQLParser.AST;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Caches;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -27,17 +29,22 @@ internal class TenantDocumentExecutor : IDocumentExecuter<OctoSchema>
     private readonly ILogger<TenantDocumentExecutor> _logger;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly TimeProvider _timeProvider;
+    private readonly RuntimeQueryGuard? _runtimeQueryGuard;
 
     public TenantDocumentExecutor(ISchemaContext schemaContext, IDocumentExecuter documentExecutor,
-        IOptions<TransientTransactionRetryOptions>? retryOptions = null, ILogger<TenantDocumentExecutor>? logger = null)
-        : this(schemaContext, documentExecutor, retryOptions, logger, Task.Delay, TimeProvider.System)
+        IOptions<TransientTransactionRetryOptions>? retryOptions = null, ILogger<TenantDocumentExecutor>? logger = null,
+        RuntimeQueryGuard? runtimeQueryGuard = null)
+        : this(schemaContext, documentExecutor, retryOptions, logger, Task.Delay, TimeProvider.System,
+            runtimeQueryGuard)
     {
     }
 
     internal TenantDocumentExecutor(ISchemaContext schemaContext, IDocumentExecuter documentExecutor,
         IOptions<TransientTransactionRetryOptions>? retryOptions, ILogger<TenantDocumentExecutor>? logger,
-        Func<TimeSpan, CancellationToken, Task> delay, TimeProvider timeProvider)
+        Func<TimeSpan, CancellationToken, Task> delay, TimeProvider timeProvider,
+        RuntimeQueryGuard? runtimeQueryGuard = null)
     {
+        _runtimeQueryGuard = runtimeQueryGuard;
         _schemaContext = schemaContext ?? throw new ArgumentNullException(nameof(schemaContext));
         _documentExecutor = documentExecutor ?? throw new ArgumentNullException(nameof(documentExecutor));
         _retryOptions = retryOptions ?? Options.Create(new TransientTransactionRetryOptions());
@@ -57,6 +64,11 @@ internal class TenantDocumentExecutor : IDocumentExecuter<OctoSchema>
         var tenantContext = Helpers.GetTenantContext(options.UserContext);
 
         options.Schema = await GetSchemaAsync(tenantContext.TenantId);
+
+        // AB#8917: the aggregation bounds of this request (RuntimeQueryGuard), for every resolver, data loader and nested
+        // connection of its execution and of no other request. No guard (or mode Off): aggregations are not bounded.
+        using var aggregationBound =
+            RuntimeAggregationBound.Use(_runtimeQueryGuard?.CreateAggregationLimits(tenantContext.TenantId, options.User));
 
         // GraphQL.NET's execution configuration (AddDocumentListener, AddValidationRule, AddDataLoader) appends to
         // these on every ExecuteAsync; a retry starts from the options as they came in, so nothing runs twice.
