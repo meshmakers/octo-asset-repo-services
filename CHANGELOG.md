@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- AB#11230 Fix: `Models/ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt` answer a tenant that does not exist with the
-  tenant gate's 404 (caller of that tenant) / 403 (other caller) instead of 500. They check the tenant registry before
-  they cache a file or enqueue a job; existing tenants are unaffected (`docs/api-controllers.md`).
+- AB#11230 Fix: `Models/ExportRtByQuery` and `ExportRtByDeepGraph` answer a tenant that does not exist with the tenant
+  gate's 404 (caller of that tenant) / 403 (other caller) instead of 200 with the id of a job that then fails. They and
+  `ImportRt` check the tenant registry before they cache a file or enqueue a job; existing tenants are unaffected
+  (`docs/api-controllers.md`).
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`

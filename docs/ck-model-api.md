@@ -22,8 +22,8 @@ attributes) of an opted-in type with an error `OperationMessage` of number **638
 - REST: `BlueprintLockedExceptionFilter` (registered for all MVC controllers) turns the same refusal (a
   `RuntimeRepositoryException` / `BlueprintLockedException` that reaches the filter) into `403` `application/problem+json`
   with `code = BLUEPRINT_LOCKED`. There is no REST endpoint that writes runtime entities directly; the filter is the
-  contract for any action that lets the refusal escape. `Models/ImportRt` starts a job and catches everything itself, so
-  an import rejection shows up in the job result, not as a 403.
+  contract for any action that lets the refusal escape. `Models/ImportRt` starts a job and catches everything itself except
+  the tenant-not-found (`docs/api-controllers.md`), so an import rejection shows up in the job result, not as a 403.
 - Callers: only `IsSystem` sessions bypass the guard. A pipeline node with `Identity: ServiceAccount` runs as a user
   (guarded); `Identity: System` and the blueprint services are exempt.
 - Tests: `tests/.../GraphQL/BlueprintLock/BlueprintLockErrorGraphQlTests.cs` (real engine guard behind the real mutations;
