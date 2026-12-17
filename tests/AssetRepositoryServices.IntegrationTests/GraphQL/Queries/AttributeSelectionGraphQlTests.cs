@@ -24,7 +24,7 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Graph
 ///     <see cref="LargeValueLength" /> characters, so a read that does not leave it out is easy to see.
 /// </remarks>
 [Collection(AttributeSelectionCollection.Name)]
-public class AttributeSelectionGraphQlTests
+public partial class AttributeSelectionGraphQlTests
 {
     private const int LargeValueLength = 300_000;
     private const string CarCkTypeId = "AssetRepositoryIntegrationTest/Car";

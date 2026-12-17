@@ -256,6 +256,16 @@ public static class RuntimeEngineBuilderExtensions
                         return Task.CompletedTask;
                     }
 
+                    // An aggregation the engine refused above its bound, raised by a resolver that does not
+                    // catch (e.g. a nested connection): the coded error ASSET1009.
+                    if (RuntimeAggregationLimitError.TryFind(ctx.OriginalException, out var aggregationLimit))
+                    {
+                        ctx.Exception = RuntimeAggregationLimitError.CreateGraphQlError(aggregationLimit,
+                            options.RequestServices?.GetService<ILoggerFactory>()
+                                ?.CreateLogger(typeof(RuntimeAggregationLimitError)));
+                        return Task.CompletedTask;
+                    }
+
                     // AB#5528: a Secret attribute refused by a resolver that does not catch (e.g. a nested
                     // connection) still surfaces with the stable code instead of a generic resolver error.
                     if (ResolveConnectionContextExtensions.TryCreateSecretNotQueryableError(ctx.OriginalException,
