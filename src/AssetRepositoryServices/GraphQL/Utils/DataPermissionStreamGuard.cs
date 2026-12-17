@@ -2,7 +2,9 @@ using GraphQL;
 
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
+using Meshmakers.Octo.Runtime.Contracts.Repositories;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -61,6 +63,9 @@ internal static class DataPermissionStreamGuard
         }
 
         var tenantRepository = gql.TenantContext.GetTenantRepository();
+        await EnsureDefaultReaderRuleAllowsAsync(ctx, gql, tenantRepository, ckCacheService, securityContext,
+            ckTypeId, surface).ConfigureAwait(false);
+
         var policyTable = await resolver.GetPolicyTableAsync(tenantRepository).ConfigureAwait(false);
         if (!policyTable.HasRules)
         {
@@ -75,6 +80,43 @@ internal static class DataPermissionStreamGuard
         {
             throw new ExecutionError(
                 $"Access denied: missing data permission 'Read' on '{ckTypeId.SemanticVersionedFullName}' for {surface}.")
+            {
+                Code = Statics.GraphQlForbidden
+            };
+        }
+    }
+
+    /// <summary>
+    ///     AB#10501: the caller's read filter (data policies and the default reader rule) must let it read the type and
+    ///     every type derived from it in full. Stream rows and change events cannot be filtered per row, so a type the
+    ///     default reader rule denies in Enforce (a caller without a role of the type's reader set) rejects the request;
+    ///     in AuditOnly the filter enforces nothing and the request passes. The check reads the filter the queries use,
+    ///     so the guard and the query paths cannot drift apart.
+    /// </summary>
+    private static async Task EnsureDefaultReaderRuleAllowsAsync(IResolveFieldContext ctx, GraphQlUserContext gql,
+        IRuntimeRepository tenantRepository, ICkCacheService ckCacheService, RtSecurityContext securityContext,
+        RtCkId<CkTypeId> ckTypeId, string surface)
+    {
+        var filterFactory = ctx.RequestServices?.GetService<IDataSecurityFilterFactory>();
+        if (filterFactory == null)
+        {
+            return;
+        }
+
+        var filter = await filterFactory.CreateAsync(tenantRepository, securityContext).ConfigureAwait(false);
+        if (filter is not { HasEnforcement: true })
+        {
+            return;
+        }
+
+        var readTypes = ckCacheService.TryGetRtCkType(gql.TenantId, ckTypeId, out var typeGraph)
+            ? typeGraph.GetAllDerivedTypes(true).Select(t => t.ToRtCkId().SemanticVersionedFullName)
+            : [ckTypeId.SemanticVersionedFullName];
+        var denied = readTypes.FirstOrDefault(t => !filter.IsFullyReadable(t));
+        if (denied != null)
+        {
+            throw new ExecutionError(
+                $"Access denied: missing read permission on '{denied}' for {surface}.")
             {
                 Code = Statics.GraphQlForbidden
             };

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- AB#11227 Fix (breaking with the default reader rule in Enforce): the GraphQL read surfaces outside the query filter
+  honour the engine's default reader rule (AB#10501). `DataPermissionStreamGuard` judges the caller with the read filter
+  the queries use: a `…Events` subscription or a stream-data read of a type the caller cannot fully read (no role of
+  the type's reader set, or a type derived from it denied) is refused with `FORBIDDEN`; before, the guard judged only
+  the data-policy table and let every caller through on a tenant without policies. The subscription also passes the
+  caller's session to the repository (`WatchRtEntitiesAsync(IOctoSession, …)`), which judges it once more.
+  `FileSystemBaselineDataPermissionResolver` passes the engine's `DefaultReadPolicy` through. GraphQL queries (typed and
+  generic) carry the rule through the engine filter; tests with a role-less client, an unrelated role and a reader role
+  for each path. Needs octo-construction-kit-engine-mongodb with AB#11227.
+
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`

@@ -10,7 +10,9 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types.Scalars;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
@@ -122,9 +124,24 @@ internal class OctoSubscriptions : ObjectGraphType<object>
         };
 
         var tenantRepository = tenantContext.GetTenantRepository();
-        var messages = tenantRepository.WatchRtEntitiesAsync(ckId, watchStreamFilter, context.CancellationToken);
 
-        var observable = messages.Result.GetUpdates().Select(x => new DynamicUpdateMessageDto<RtEntityUpdateItemDto>
+        // AB#10501: the repository judges the caller's read rule (data policies and the default reader rule) at
+        // subscribe time too, as a second line behind the guard above; its refusal is the same FORBIDDEN error.
+        IUpdateStream<RtEntity> stream;
+        using (var session = tenantRepository.GetSession(Helpers.GetSecurityContext(context.UserContext)))
+        {
+            try
+            {
+                stream = tenantRepository.WatchRtEntitiesAsync(session, ckId, watchStreamFilter,
+                    context.CancellationToken).GetAwaiter().GetResult();
+            }
+            catch (ReadAccessDeniedException e)
+            {
+                throw new ExecutionError(e.Message) { Code = Statics.GraphQlForbidden };
+            }
+        }
+
+        var observable = stream.GetUpdates().Select(x => new DynamicUpdateMessageDto<RtEntityUpdateItemDto>
         {
             Items = new List<RtEntityUpdateItemDto>
             {
