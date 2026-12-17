@@ -28,6 +28,7 @@ public class LargeBinariesController : ControllerBase
 
     private readonly IOctoService _octoService;
     private readonly Runtime.Contracts.DataPermissions.IDataPermissionResolver _dataPermissionResolver;
+    private readonly Runtime.Contracts.DataPermissions.IDataSecurityFilterFactory _dataSecurityFilterFactory;
     private readonly ConstructionKit.Contracts.Services.ICkCacheService _ckCacheService;
     private readonly IOptions<FilesOptions> _filesOptions;
     private readonly ILogger<LargeBinariesController> _logger;
@@ -37,11 +38,13 @@ public class LargeBinariesController : ControllerBase
     /// </summary>
     /// <param name="octoService">Octo service for tenant management</param>
     /// <param name="dataPermissionResolver">Resolver of the tenant's data-policy table (AB#4985)</param>
+    /// <param name="dataSecurityFilterFactory">The engine's read filter of the caller (default reader rule, AB#11227)</param>
     /// <param name="ckCacheService">Construction kit cache</param>
     /// <param name="filesOptions">Files options (interim tenant guard mode, AB#6624)</param>
     /// <param name="logger">Logger</param>
     public LargeBinariesController(IOctoService octoService,
         Runtime.Contracts.DataPermissions.IDataPermissionResolver dataPermissionResolver,
+        Runtime.Contracts.DataPermissions.IDataSecurityFilterFactory dataSecurityFilterFactory,
         ConstructionKit.Contracts.Services.ICkCacheService ckCacheService,
         IOptions<FilesOptions> filesOptions,
         ILogger<LargeBinariesController> logger)
@@ -50,6 +53,7 @@ public class LargeBinariesController : ControllerBase
         _logger = logger;
         _octoService = octoService;
         _dataPermissionResolver = dataPermissionResolver;
+        _dataSecurityFilterFactory = dataSecurityFilterFactory;
         _ckCacheService = ckCacheService;
     }
 
@@ -191,7 +195,12 @@ public class LargeBinariesController : ControllerBase
         }
 
         var policyTable = await _dataPermissionResolver.GetPolicyTableAsync(tenantRepository).ConfigureAwait(false);
-        if (!policyTable.HasRules)
+        // AB#11227: the caller's read filter carries the default reader rule, which restricts a tenant without any
+        // policy too; the policy table alone would let a role-less caller download in Enforce.
+        var readFilter = await _dataSecurityFilterFactory.CreateAsync(tenantRepository, securityContext)
+            .ConfigureAwait(false);
+        var filterEnforces = readFilter is { HasEnforcement: true };
+        if (!policyTable.HasRules && !filterEnforces)
         {
             return null;
         }
@@ -204,6 +213,18 @@ public class LargeBinariesController : ControllerBase
         }
 
         var ownerEntityId = binaryInfo.RtEntityId.Value;
+        if (filterEnforces &&
+            readFilter!.IsAlwaysDenied(ownerEntityId.CkTypeId.SemanticVersionedFullName))
+        {
+            // The read filter hides every entity of the owner type from the caller: the binary is not found either.
+            return NotFound(new ErrorResponse { ErrorMessage = "Large binary not found" });
+        }
+
+        if (!policyTable.HasRules)
+        {
+            return null;
+        }
+
         var selfAndBase = Runtime.Contracts.DataPermissions.RtDataPermissionCkTypeHelper.GetSelfAndBaseFullNames(
             _ckCacheService, tenantId, ownerEntityId.CkTypeId);
         var level = Runtime.Contracts.DataPermissions.RtDataAccessEvaluator.Classify(policyTable, selfAndBase,

@@ -262,6 +262,7 @@ public class OwnerSetDataPermissionTests
         http.Request.RouteValues["tenantId"] = _fixture.GetSystemContext().TenantId;
         return new LargeBinariesController(_fixture.GetService<IOctoService>(),
             _fixture.GetService<IDataPermissionResolver>(),
+            _fixture.GetService<Meshmakers.Octo.Runtime.Contracts.DataPermissions.IDataSecurityFilterFactory>(),
             _fixture.GetService<Meshmakers.Octo.ConstructionKit.Contracts.Services.ICkCacheService>(),
             Options.Create(new FilesOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<LargeBinariesController>.Instance)

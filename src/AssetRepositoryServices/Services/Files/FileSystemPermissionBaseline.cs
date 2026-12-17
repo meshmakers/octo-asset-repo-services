@@ -113,6 +113,12 @@ public sealed class FileSystemBaselineDataPermissionResolver(
 
     /// <summary>The engine's default writer rule, passed through (otherwise a configured Enforce falls back to AuditOnly).</summary>
     public RtDefaultWritePolicy? DefaultWritePolicy => inner.DefaultWritePolicy;
+
+    /// <summary>
+    ///     The engine's default reader rule, passed through (AB#10501). Without it the read filter factory falls back to
+    ///     the host configuration; passing it keeps the wrapper transparent when the inner resolver sets the rule.
+    /// </summary>
+    public RtDefaultReadPolicy? DefaultReadPolicy => inner.DefaultReadPolicy;
 }
 
 /// <summary>

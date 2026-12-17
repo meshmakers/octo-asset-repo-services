@@ -118,7 +118,10 @@ internal abstract class RtMutationBase : ObjectGraphType
             return;
         }
 
-        var stored = await repository.GetRtEntityByRtIdAsync(session, rtEntityId);
+        // AB#11227: the raw read - GetRtEntityByRtIdAsync applies the caller's read filter, and a caller who may write but
+        // not read the entity must not lose the stored members it cannot write.
+        var rawReads = await repository.GetRawRtEntitiesByRtIdAsync(session, rtEntityId.CkTypeId, [rtEntityId.RtId]);
+        var stored = rawReads.Count > 0 ? rawReads[0] : null;
         RecordMemberPreservation.Apply(ckCacheService, tenantId, ckTypeGraph, document, stored);
     }
 

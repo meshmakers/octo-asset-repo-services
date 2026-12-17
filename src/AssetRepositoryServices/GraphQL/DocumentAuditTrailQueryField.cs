@@ -18,7 +18,7 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 ///     release, storno and refused changes), in time order. Only a caller who may read the document gets it: the entries
 ///     are read with the tenant's own session, and are returned only when the data-permission check of the engine
 ///     (<see cref="IRtDataPermissionEvaluator" />, the rules of the generic queries) allows the caller to read the
-///     document. A document the caller may not see, one that does not exist and one without entries all answer the same
+///     document and the caller's own session reads it (its read filter, with the default reader rule, AB#11227). A document the caller may not see, one that does not exist and one without entries all answer the same
 ///     empty list, so the answer tells nothing about a hidden document. The field is added only when the tenant's System
 ///     model has the audit entry type.
 /// </summary>
@@ -99,13 +99,12 @@ internal static class DocumentAuditTrailQueryField
                     return Array.Empty<RtEntityDto>();
                 }
 
-                // A caller without a restricting read policy is allowed without the document being loaded: entries
-                // that outlive their document must still answer like a missing document.
-                RtEntity? document;
-                using (var session = await repository.GetSessionAsync().ConfigureAwait(false))
-                {
-                    document = await repository.GetRtEntityByRtIdAsync(session, documentId).ConfigureAwait(false);
-                }
+                // The evaluator judges the data policies only. The document is read with the caller's own request
+                // session (AB#11227): the point read applies the caller's read filter, so the default reader rule (and
+                // every other part of the filter) hides the trail of a document the caller cannot read. Entries that
+                // outlive their document answer like a missing document too.
+                var document = await repository
+                    .GetRtEntityByRtIdAsync(context.GetSessionAccessor().Session, documentId).ConfigureAwait(false);
 
                 if (document == null)
                 {

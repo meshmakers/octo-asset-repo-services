@@ -63,7 +63,8 @@ internal static class CkMethodFieldResolver
             var evaluator = context.RequestServices!.GetRequiredService<IRtDataPermissionEvaluator>();
             var targetAccess = isInstance
                 ? CkMethodTargetAccessChecker.ForInstance(repository, securityContext, evaluator, info.CkTypeId, rtId)
-                : CkMethodTargetAccessChecker.ForStatic(repository, securityContext, evaluator, info.CkTypeId);
+                : CkMethodTargetAccessChecker.ForStatic(repository, securityContext, evaluator,
+                    context.RequestServices!.GetService<IDataSecurityFilterFactory>(), info.CkTypeId);
 
             // A method handler may call other systems and runs outside the request transaction - a request that
             // dispatched a method is never executed a second time by the transient transaction retry.

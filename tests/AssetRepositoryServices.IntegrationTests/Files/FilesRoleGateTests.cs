@@ -779,6 +779,7 @@ public class FilesRoleGateTests : IAsyncLifetime
         http.Request.Headers.Authorization = "Bearer test-token-not-real";
         return new LargeBinariesController(_fixture.GetService<IOctoService>(),
             _fixture.GetService<IDataPermissionResolver>(),
+            _fixture.GetService<Meshmakers.Octo.Runtime.Contracts.DataPermissions.IDataSecurityFilterFactory>(),
             _fixture.GetService<Meshmakers.Octo.ConstructionKit.Contracts.Services.ICkCacheService>(),
             _fixture.GetService<IOptions<FilesOptions>>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<LargeBinariesController>.Instance)
