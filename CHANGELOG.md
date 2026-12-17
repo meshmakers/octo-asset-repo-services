@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- AB#11212 Fix: the fields of a transient or persisted query (`rows`, `aggregations` and every alias of them) each read
+  with their own query options. They shared one mutable `RtEntityQueryOptions`, so the field that resolved first left
+  its aggregation specs, attribute selection, navigation filter mode or field filters in the next field's read: `rows`
+  next to an `aggregations` of a large attribute read that attribute for every row, and an aliased persisted `rows`
+  inherited its sibling's `fieldFilter`. The parent now keeps the query's arguments
+  (`ResolveConnectionContextExtensions.ReadQueryOptionsArguments`) or definition, and every field builds its own options
+  from them. Same results and the same number of reads for a request without siblings; no schema change.
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`

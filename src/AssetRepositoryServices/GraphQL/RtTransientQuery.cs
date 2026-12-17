@@ -6,6 +6,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types.Inputs;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 
@@ -87,12 +88,16 @@ public sealed class RtTransientQuery: ObjectGraphType
             .Select(rc => Tuple.Create(rc.Column!, AggregationTypesDto.None))
             .ToList();
 
-        var queryOptions = arg.GetQueryOptions();
-        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId, queryOptions);
+        // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
+        // options from them, so siblings never share one mutable object (AB#11212).
+        var queryArguments = arg.ReadQueryOptionsArguments();
+        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
+            queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
 
         _logger.LogDebug("GraphQL query handling returning data");
         return ConnectionUtils.ToOctoConnection(
-            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.Standard, queryCkTypeId, queryOptions, selectedTypeQueryColumns)],
+            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.Standard, queryCkTypeId,
+                () => queryArguments.ApplyTo(RtEntityQueryOptions.Create()), selectedTypeQueryColumns)],
             arg,
             0, 1);
     }
@@ -127,12 +132,16 @@ public sealed class RtTransientQuery: ObjectGraphType
                 (ckTypeQueryColumn, column) => Tuple.Create(ckTypeQueryColumn, MapAggregationType(column.AggregationType)))
             .ToList();
 
-        var queryOptions = arg.GetQueryOptions();
-        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId, queryOptions);
+        // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
+        // options from them, so siblings never share one mutable object (AB#11212).
+        var queryArguments = arg.ReadQueryOptionsArguments();
+        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
+            queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
 
         _logger.LogDebug("GraphQL query handling returning data");
         return ConnectionUtils.ToOctoConnection(
-            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.Aggregation, queryCkTypeId, queryOptions, selectedTypeQueryColumns)], arg,
+            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.Aggregation, queryCkTypeId,
+                () => queryArguments.ApplyTo(RtEntityQueryOptions.Create()), selectedTypeQueryColumns)], arg,
             0, 1);
     }
 
@@ -190,12 +199,16 @@ public sealed class RtTransientQuery: ObjectGraphType
             .Where(c => groupByColumnPathList.Contains(c.Path))
             .ToList();
 
-        var queryOptions = arg.GetQueryOptions();
-        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId, queryOptions);
+        // The arguments are kept, not the options: every field of the query (rows, aggregations) builds its own
+        // options from them, so siblings never share one mutable object (AB#11212).
+        var queryArguments = arg.ReadQueryOptionsArguments();
+        SecretQueryGuard.EnsureQueryable(ckCacheService, graphQlUserContext.TenantId, queryCkTypeId,
+            queryArguments.ApplyTo(RtEntityQueryOptions.Create()));
 
         _logger.LogDebug("GraphQL query handling returning data");
         return ConnectionUtils.ToOctoConnection(
-            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.GroupingAggregation, queryCkTypeId, queryOptions, selectedTypeQueryColumns, groupByTypeQueryColumns)], arg,
+            [RtTransientQueryDtoType.CreateTransientRtQueryDto(RtTransientQueryDtoType.QueryType.GroupingAggregation, queryCkTypeId,
+                () => queryArguments.ApplyTo(RtEntityQueryOptions.Create()), selectedTypeQueryColumns, groupByTypeQueryColumns)], arg,
             0, 1);
     }
 

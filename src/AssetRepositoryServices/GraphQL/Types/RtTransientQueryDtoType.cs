@@ -62,7 +62,8 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
-            var queryOptions = context.GetQueryOptions(queryUserContext.QueryOptions);
+            // Every field works on its own options (AB#11212): nothing a sibling field adds leaks into this read.
+            var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtTransientQueryDto.AssociatedCkTypeId, queryOptions);
 
@@ -128,12 +129,15 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
 
             var offset = context.GetOffset();
             var first = context.First;
+            // Every field works on its own options (AB#11212): the aggregation specs, attribute selection and
+            // navigation filter mode of these rows never reach a sibling field's read, and theirs never reach this one.
+            var queryOptions = queryUserContext.CreateQueryOptions();
 
             if (queryUserContext.QueryType == QueryType.Aggregation)
             {
                 offset = null;
                 first = null;
-                var aggregateResult = queryUserContext.QueryOptions.AggregateResult();
+                var aggregateResult = queryOptions.AggregateResult();
 
                 // Add aggregation definitions to query options
                 foreach (var tuple in queryUserContext.CkTypeQueryColumns)
@@ -150,7 +154,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
                     throw AssetRepositoryException.GroupByColumnPathsRequired();
                 }
 
-                var aggregateFieldGroupBy = queryUserContext.QueryOptions.AggregateFieldGroupBy(queryUserContext.GroupByColumns.Select(c => c.Path).ToArray());
+                var aggregateFieldGroupBy = queryOptions.AggregateFieldGroupBy(queryUserContext.GroupByColumns.Select(c => c.Path).ToArray());
 
                 // Add aggregation definitions to query options
                 foreach (var tuple in queryUserContext.CkTypeQueryColumns)
@@ -163,12 +167,12 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
 
             // The rows read only the attributes of their columns (and group-by columns) when every path of the
             // query is a plain root attribute; any other path reads every attribute (fail open).
-            context.SelectColumnAttributes(queryUserContext.QueryOptions, columnPaths
+            context.SelectColumnAttributes(queryOptions, columnPaths
                 .Concat(queryUserContext.CkTypeQueryColumns.Select(c => c.Item1.Path))
                 .Concat(queryUserContext.GroupByColumns?.Select(c => c.Path) ?? []),
                 ckCacheService.GetRtCkType(tenantRepository.TenantId, rtTransientQueryDto.AssociatedCkTypeId));
 
-            var fieldFilters = queryUserContext.QueryOptions.FieldFilters ?? new List<FieldFilter>();
+            var fieldFilters = queryOptions.FieldFilters ?? new List<FieldFilter>();
             var roleIdDirectionPairs = RtPathEvaluator.TokenizeAndGetNavigationPairsByRtCkId(ckCacheService,
                 tenantRepository.TenantId, rtTransientQueryDto.AssociatedCkTypeId,
                 columnPaths, fieldFilters);
@@ -181,12 +185,12 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
                     QueryColumnPathResolver.IsFirstMatchValueNavigation(np, ckCacheService,
                         tenantRepository.TenantId)))
             {
-                queryUserContext.QueryOptions.UseNavigationFilterMode(NavigationFilterMode.Include);
+                queryOptions.UseNavigationFilterMode(NavigationFilterMode.Include);
             }
 
             // A selection of totalCount and/or pageInfo alone is answered from a server-side count; no row is loaded.
             var countOnly = await RtQueryDtoType.TryCountRowsAsync(context, tenantRepository, sessionAccessor.Session,
-                rtTransientQueryDto.AssociatedCkTypeId, queryUserContext.QueryOptions, roleIdDirectionPairs,
+                rtTransientQueryDto.AssociatedCkTypeId, queryOptions, roleIdDirectionPairs,
                 queryUserContext.QueryType != QueryType.Standard);
             if (countOnly != null)
             {
@@ -196,7 +200,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
 
             // AB#8896: the rows of a standard query are counted only when the selection needs the total.
             var resultSet = await tenantRepository.GetRtEntitiesGraphByTypeAsync(sessionAccessor.Session,
-                rtTransientQueryDto.AssociatedCkTypeId, queryUserContext.QueryOptions,
+                rtTransientQueryDto.AssociatedCkTypeId, queryOptions,
                 roleIdDirectionPairs, offset, first,
                 queryUserContext.QueryType != QueryType.Standard || context.IsTotalCountNeeded());
 
@@ -261,7 +265,8 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
     }
 
     public static RtTransientQueryDto CreateTransientRtQueryDto(QueryType queryType, RtCkId<CkTypeId> ckTypeId,
-        RtEntityQueryOptions queryOptions, IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns,
+        Func<RtEntityQueryOptions> createQueryOptions,
+        IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns,
         IReadOnlyList<CkTypeQueryColumn>? groupByColumns = null)
     {
         var columns = new List<RtQueryColumnDto>();
@@ -279,7 +284,7 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
         {
             AssociatedCkTypeId = ckTypeId,
             Columns = columns,
-            UserContext = new QueryUserContext(queryType, queryOptions, ckTypeQueryColumns, groupByColumns)
+            UserContext = new QueryUserContext(queryType, createQueryOptions, ckTypeQueryColumns, groupByColumns)
         };
 
         return rtTransientQueryDto;
@@ -337,12 +342,17 @@ internal sealed class RtTransientQueryDtoType : ObjectGraphType<RtTransientQuery
 
     private class QueryUserContext(
         QueryType queryType,
-        RtEntityQueryOptions queryOptions,
+        Func<RtEntityQueryOptions> createQueryOptions,
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns,
         IReadOnlyList<CkTypeQueryColumn>? groupByColumns = null)
     {
         public QueryType QueryType { get; } = queryType;
-        public RtEntityQueryOptions QueryOptions { get; } = queryOptions;
+
+        /// <summary>
+        ///     New, independent options of the transient query's own arguments - one per field resolver (AB#11212).
+        /// </summary>
+        public RtEntityQueryOptions CreateQueryOptions() => createQueryOptions();
+
         public IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> CkTypeQueryColumns { get; } = ckTypeQueryColumns;
         public IReadOnlyList<CkTypeQueryColumn>? GroupByColumns { get; } = groupByColumns;
     }
