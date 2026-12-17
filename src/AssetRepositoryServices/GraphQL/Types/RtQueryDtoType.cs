@@ -170,8 +170,9 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
-            // Use query options from the persistent query definition, then enhance with runtime options
-            var queryOptions = context.GetQueryOptions(queryUserContext.QueryOptions);
+            // Use query options from the persistent query definition, then enhance with runtime options. Every field
+            // (also every alias of rows) works on its own options.
+            var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtQueryDto.AssociatedCkTypeId, queryOptions);
 
@@ -319,21 +320,28 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
     public static RtQueryDto CreateRtQueryDto(RtAggregationRtQuery rtAggregationRtQuery,
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns)
     {
-        var queryOptions = RtEntityQueryOptions.Create();
-        if (rtAggregationRtQuery.FieldFilter != null)
+        // A factory, not one options object: every field of the query (rows with its aliases) builds its own
+        // options, so siblings never share one mutable object.
+        RtEntityQueryOptions CreateQueryOptions()
         {
-            foreach (var fieldFilter in rtAggregationRtQuery.FieldFilter)
+            var queryOptions = RtEntityQueryOptions.Create();
+            if (rtAggregationRtQuery.FieldFilter != null)
             {
-                queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
-                    StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
-                    fieldFilter.ComparisonValue);
+                foreach (var fieldFilter in rtAggregationRtQuery.FieldFilter)
+                {
+                    queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
+                        StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
+                        fieldFilter.ComparisonValue);
+                }
             }
-        }
 
-        if (rtAggregationRtQuery.NavigationFilterMode.HasValue)
-        {
-            queryOptions.UseNavigationFilterMode(
-                (NavigationFilterMode)(int)rtAggregationRtQuery.NavigationFilterMode.Value);
+            if (rtAggregationRtQuery.NavigationFilterMode.HasValue)
+            {
+                queryOptions.UseNavigationFilterMode(
+                    (NavigationFilterMode)(int)rtAggregationRtQuery.NavigationFilterMode.Value);
+            }
+
+            return queryOptions;
         }
 
         var rtQueryDto = new RtQueryDto
@@ -342,7 +350,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             AssociatedCkTypeId = rtAggregationRtQuery.QueryCkTypeId,
             Columns = ckTypeQueryColumns.Select(c => RtQueryColumnType.CreateRtQueryColumnDto(c.Item1, c.Item2))
                 .ToList(),
-            UserContext = new QueryUserContext(rtAggregationRtQuery, queryOptions, ckTypeQueryColumns)
+            UserContext = new QueryUserContext(rtAggregationRtQuery, CreateQueryOptions, ckTypeQueryColumns)
         };
 
         return rtQueryDto;
@@ -351,29 +359,36 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
     public static RtQueryDto CreateRtQueryDto(RtSimpleRtQuery rtQuery,
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns)
     {
-        var queryOptions = RtEntityQueryOptions.Create();
-        if (rtQuery.FieldFilter != null)
+        // A factory, not one options object: every field of the query (rows with its aliases) builds its own
+        // options, so siblings never share one mutable object.
+        RtEntityQueryOptions CreateQueryOptions()
         {
-            foreach (var fieldFilter in rtQuery.FieldFilter)
+            var queryOptions = RtEntityQueryOptions.Create();
+            if (rtQuery.FieldFilter != null)
             {
-                queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
-                    StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
-                    fieldFilter.ComparisonValue);
+                foreach (var fieldFilter in rtQuery.FieldFilter)
+                {
+                    queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
+                        StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
+                        fieldFilter.ComparisonValue);
+                }
             }
-        }
 
-        if (rtQuery.Sorting != null)
-        {
-            foreach (var sort in rtQuery.Sorting)
+            if (rtQuery.Sorting != null)
             {
-                queryOptions.SortOrder(sort.AttributePath.ToPascalCase(), (SortOrders)sort.SortOrder);
+                foreach (var sort in rtQuery.Sorting)
+                {
+                    queryOptions.SortOrder(sort.AttributePath.ToPascalCase(), (SortOrders)sort.SortOrder);
+                }
             }
-        }
 
-        if (rtQuery.NavigationFilterMode.HasValue)
-        {
-            queryOptions.UseNavigationFilterMode(
-                (NavigationFilterMode)(int)rtQuery.NavigationFilterMode.Value);
+            if (rtQuery.NavigationFilterMode.HasValue)
+            {
+                queryOptions.UseNavigationFilterMode(
+                    (NavigationFilterMode)(int)rtQuery.NavigationFilterMode.Value);
+            }
+
+            return queryOptions;
         }
 
         var rtQueryDto = new RtQueryDto
@@ -382,7 +397,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             AssociatedCkTypeId = rtQuery.QueryCkTypeId,
             Columns = ckTypeQueryColumns
                 .Select(c => RtQueryColumnType.CreateRtQueryColumnDto(c.Item1, c.Item2)).ToList(),
-            UserContext = new QueryUserContext(rtQuery, queryOptions, ckTypeQueryColumns)
+            UserContext = new QueryUserContext(rtQuery, CreateQueryOptions, ckTypeQueryColumns)
         };
 
         return rtQueryDto;
@@ -442,21 +457,28 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns,
         IReadOnlyList<CkTypeQueryColumn> groupByColumns)
     {
-        var queryOptions = RtEntityQueryOptions.Create();
-        if (rtGroupingAggregationRtQuery.FieldFilter != null)
+        // A factory, not one options object: every field of the query (rows with its aliases) builds its own
+        // options, so siblings never share one mutable object.
+        RtEntityQueryOptions CreateQueryOptions()
         {
-            foreach (var fieldFilter in rtGroupingAggregationRtQuery.FieldFilter)
+            var queryOptions = RtEntityQueryOptions.Create();
+            if (rtGroupingAggregationRtQuery.FieldFilter != null)
             {
-                queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
-                    StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
-                    fieldFilter.ComparisonValue);
+                foreach (var fieldFilter in rtGroupingAggregationRtQuery.FieldFilter)
+                {
+                    queryOptions.FieldFilter(fieldFilter.AttributePath.ToPascalCase(),
+                        StreamDataGraphQlMapper.MapCkFieldFilterOperator(fieldFilter.Operator),
+                        fieldFilter.ComparisonValue);
+                }
             }
-        }
 
-        if (rtGroupingAggregationRtQuery.NavigationFilterMode.HasValue)
-        {
-            queryOptions.UseNavigationFilterMode(
-                (NavigationFilterMode)(int)rtGroupingAggregationRtQuery.NavigationFilterMode.Value);
+            if (rtGroupingAggregationRtQuery.NavigationFilterMode.HasValue)
+            {
+                queryOptions.UseNavigationFilterMode(
+                    (NavigationFilterMode)(int)rtGroupingAggregationRtQuery.NavigationFilterMode.Value);
+            }
+
+            return queryOptions;
         }
 
         // Build columns list: groupBy columns first, then aggregation columns
@@ -469,7 +491,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             QueryRtId = rtGroupingAggregationRtQuery.RtId,
             AssociatedCkTypeId = rtGroupingAggregationRtQuery.QueryCkTypeId,
             Columns = columns,
-            UserContext = new QueryUserContext(rtGroupingAggregationRtQuery, queryOptions, ckTypeQueryColumns, groupByColumns)
+            UserContext = new QueryUserContext(rtGroupingAggregationRtQuery, CreateQueryOptions, ckTypeQueryColumns, groupByColumns)
         };
 
         return rtQueryDto;
@@ -477,12 +499,16 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
 
     private class QueryUserContext(
         RtPersistentQuery rtPersistentQuery,
-        RtEntityQueryOptions queryOptions,
+        Func<RtEntityQueryOptions> createQueryOptions,
         IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> ckTypeQueryColumns,
         IReadOnlyList<CkTypeQueryColumn>? groupByColumns = null)
     {
         public RtPersistentQuery RtPersistentQuery { get; } = rtPersistentQuery;
-        public RtEntityQueryOptions QueryOptions { get; } = queryOptions;
+
+        /// <summary>
+        ///     New, independent options of the persistent query definition - one per field resolver.
+        /// </summary>
+        public RtEntityQueryOptions CreateQueryOptions() => createQueryOptions();
 
         public IReadOnlyList<Tuple<CkTypeQueryColumn, AggregationTypesDto>> CkTypeQueryColumns { get; } =
             ckTypeQueryColumns;

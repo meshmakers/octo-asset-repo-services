@@ -178,6 +178,12 @@ internal static class ResolveConnectionContextExtensions
             context.Errors.Add(RuntimeQueryTimeoutError.CreateGraphQlError(runtimeQueryTimeout,
                 context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(RuntimeQueryTimeoutError.LogCategory)));
         }
+        else if (RuntimeAggregationLimitError.TryFind(exception, out var aggregationLimit))
+        {
+            // An aggregation above RuntimeQueryGuard:MaxAggregationEntityCount / MaxGroups in Enforce: ASSET1009.
+            context.Errors.Add(RuntimeAggregationLimitError.CreateGraphQlError(aggregationLimit,
+                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(RuntimeAggregationLimitError))));
+        }
         else if (exception is StreamDataReadRoleRequiredException streamDataReadRoleRequired)
         {
             // AB#8559: the stable code of the stream-data read role requirement (Enforce mode).
@@ -551,94 +557,140 @@ internal static class ResolveConnectionContextExtensions
         return false;
     }
 
+    /// <summary>
+    ///     Reads the query option arguments of the field (options, searchFilter, fieldFilter, sortOrder, aggregations,
+    ///     geoNear) and applies them to <paramref name="operation" />, or to new options when it is null. The options
+    ///     are changed in place and returned.
+    /// </summary>
+    /// <remarks>
+    ///     Options a parent field resolver hands to its child fields must never be passed here as
+    ///     <paramref name="operation" />: sibling fields (rows, aggregations, aliases) would all write into one object
+    ///     and leak their filters, aggregations and attribute selections into each other's reads. Such a
+    ///     parent keeps the result of <see cref="ReadQueryOptionsArguments" /> and every child builds its own options
+    ///     from it.
+    /// </remarks>
     internal static RtEntityQueryOptions GetQueryOptions(this IResolveFieldContext ctx,
         RtEntityQueryOptions? operation = null)
     {
-        var queryOptions = operation ?? RtEntityQueryOptions.Create();
+        return ctx.ReadQueryOptionsArguments().ApplyTo(operation ?? RtEntityQueryOptions.Create());
+    }
 
-        if (ctx.TryGetArgument(Statics.OptionsArg, out GlobalQueryOptionsDto? queryOptionsDto))
-        {
-            queryOptions.Global(queryOptionsDto.IncludeArchivedEntities ?? false);
-        }
+    /// <summary>
+    ///     Reads the query option arguments of the field into an immutable value that can build any number of
+    ///     independent <see cref="RtEntityQueryOptions" /> (<see cref="QueryOptionsArguments.ApplyTo" />).
+    /// </summary>
+    internal static QueryOptionsArguments ReadQueryOptionsArguments(this IResolveFieldContext ctx)
+    {
+        ctx.TryGetArgument(Statics.OptionsArg, out GlobalQueryOptionsDto? globalOptions);
+        ctx.TryGetArgument(Statics.SearchFilterArg, out SearchFilterDto? searchFilter);
+        ctx.TryGetArgument(Statics.FieldFilterArg, out IEnumerable<FieldFilterDto>? fieldFilters);
+        ctx.TryGetArgument(Statics.SortOrderArg, out IEnumerable<SortDto>? sortOrders);
+        ctx.TryGetArgument(Statics.AggregationsArg, out ResultAggregationInputDto? aggregations);
+        ctx.TryGetArgument(Statics.GeoNearFilterArg, out NearGeospatialFilterDto? geoNear);
+        return new QueryOptionsArguments(globalOptions, searchFilter, fieldFilters?.ToList(), sortOrders?.ToList(),
+            aggregations, geoNear);
+    }
 
-        if (ctx.TryGetArgument(Statics.SearchFilterArg, out SearchFilterDto? filterDto))
+    /// <summary>
+    ///     The query option arguments of one field, read once by <see cref="ReadQueryOptionsArguments" />.
+    /// </summary>
+    internal sealed record QueryOptionsArguments(
+        GlobalQueryOptionsDto? GlobalOptions,
+        SearchFilterDto? SearchFilter,
+        IReadOnlyList<FieldFilterDto>? FieldFilters,
+        IReadOnlyList<SortDto>? Sorts,
+        ResultAggregationInputDto? Aggregations,
+        NearGeospatialFilterDto? GeoNear)
+    {
+        /// <summary>
+        ///     Applies the arguments to <paramref name="queryOptions" /> (changed in place) and returns it.
+        /// </summary>
+        internal RtEntityQueryOptions ApplyTo(RtEntityQueryOptions queryOptions)
         {
-            var language = filterDto.Language ?? "en";
-            queryOptions = queryOptions.UseLanguage(language);
-            if (filterDto.Type == null || filterDto.Type == SearchFilterTypesDto.TextSearch)
+            if (GlobalOptions is { } queryOptionsDto)
             {
-                ArgumentValidation.ValidateString(nameof(filterDto.Language), language);
+                queryOptions.Global(queryOptionsDto.IncludeArchivedEntities ?? false);
+            }
 
-                if (filterDto.SearchTerm != null)
+            if (SearchFilter is { } filterDto)
+            {
+                var language = filterDto.Language ?? "en";
+                queryOptions = queryOptions.UseLanguage(language);
+                if (filterDto.Type == null || filterDto.Type == SearchFilterTypesDto.TextSearch)
                 {
-                    queryOptions = queryOptions.TextSearch(filterDto.SearchTerm);
+                    ArgumentValidation.ValidateString(nameof(filterDto.Language), language);
+
+                    if (filterDto.SearchTerm != null)
+                    {
+                        queryOptions = queryOptions.TextSearch(filterDto.SearchTerm);
+                    }
+                }
+                else if (filterDto.AttributePaths != null && filterDto.SearchTerm != null)
+                {
+                    queryOptions =
+                        queryOptions.AttributeSearch(filterDto.AttributePaths, filterDto.SearchTerm);
                 }
             }
-            else if (filterDto.AttributePaths != null && filterDto.SearchTerm != null)
+
+            if (FieldFilters is { } fieldFilterDtoList)
             {
-                queryOptions =
-                    queryOptions.AttributeSearch(filterDto.AttributePaths, filterDto.SearchTerm);
+                foreach (var fieldFilterDto in fieldFilterDtoList)
+                {
+                    queryOptions = queryOptions.FieldFilter(fieldFilterDto.AttributePath,
+                        fieldFilterDto.Operator.ToFieldFilterOperator(), fieldFilterDto.ComparisonValue);
+                }
             }
+
+            if (Sorts is { } sortDtos)
+            {
+                foreach (var sortDto in sortDtos)
+                {
+                    queryOptions = queryOptions.SortOrder(sortDto.AttributePath,
+                        (SortOrders)sortDto.SortOrder);
+                }
+            }
+
+            if (Aggregations is { } resultAggregationInputDto)
+            {
+                GetFieldAggregation(resultAggregationInputDto.GroupBy, queryOptions);
+
+                var aggregateResult = queryOptions.AggregateResult();
+                if (resultAggregationInputDto.CountAttributePaths != null)
+                {
+                    aggregateResult.CountAttributePaths(resultAggregationInputDto.CountAttributePaths.ToArray());
+                }
+
+                if (resultAggregationInputDto.MaxValueAttributePaths != null)
+                {
+                    aggregateResult.MaxAttributePaths(resultAggregationInputDto.MaxValueAttributePaths.ToArray());
+                }
+
+                if (resultAggregationInputDto.MinValueAttributePaths != null)
+                {
+                    aggregateResult.MinAttributePaths(resultAggregationInputDto.MinValueAttributePaths.ToArray());
+                }
+
+                if (resultAggregationInputDto.AvgAttributePaths != null)
+                {
+                    aggregateResult.AvgAttributePaths(resultAggregationInputDto.AvgAttributePaths.ToArray());
+                }
+
+                if (resultAggregationInputDto.SumAttributePaths != null)
+                {
+                    aggregateResult.SumAttributePaths(resultAggregationInputDto.SumAttributePaths.ToArray());
+                }
+            }
+
+            if (GeoNear is { } nearGeospatialFilterDto)
+            {
+                var point = new Point(new Position(nearGeospatialFilterDto.Point.Coordinates.Latitude,
+                    nearGeospatialFilterDto.Point.Coordinates.Longitude));
+                queryOptions.NearGeospatialFilter(nearGeospatialFilterDto.AttributeName, point,
+                    nearGeospatialFilterDto.MinDistance, nearGeospatialFilterDto.MaxDistance);
+            }
+
+            return queryOptions;
         }
-
-        if (ctx.TryGetArgument(Statics.FieldFilterArg, out IEnumerable<FieldFilterDto>? fieldFilterDtoList))
-        {
-            foreach (var fieldFilterDto in fieldFilterDtoList)
-            {
-                queryOptions = queryOptions.FieldFilter(fieldFilterDto.AttributePath,
-                    fieldFilterDto.Operator.ToFieldFilterOperator(), fieldFilterDto.ComparisonValue);
-            }
-        }
-
-        if (ctx.TryGetArgument(Statics.SortOrderArg, out IEnumerable<SortDto>? sortDtos))
-        {
-            foreach (var sortDto in sortDtos)
-            {
-                queryOptions = queryOptions.SortOrder(sortDto.AttributePath,
-                    (SortOrders)sortDto.SortOrder);
-            }
-        }
-
-        if (ctx.TryGetArgument(Statics.AggregationsArg, out ResultAggregationInputDto? resultAggregationInputDto))
-        {
-            GetFieldAggregation(resultAggregationInputDto.GroupBy, queryOptions);
-
-            var aggregateResult = queryOptions.AggregateResult();
-            if (resultAggregationInputDto.CountAttributePaths != null)
-            {
-                aggregateResult.CountAttributePaths(resultAggregationInputDto.CountAttributePaths.ToArray());
-            }
-
-            if (resultAggregationInputDto.MaxValueAttributePaths != null)
-            {
-                aggregateResult.MaxAttributePaths(resultAggregationInputDto.MaxValueAttributePaths.ToArray());
-            }
-
-            if (resultAggregationInputDto.MinValueAttributePaths != null)
-            {
-                aggregateResult.MinAttributePaths(resultAggregationInputDto.MinValueAttributePaths.ToArray());
-            }
-
-            if (resultAggregationInputDto.AvgAttributePaths != null)
-            {
-                aggregateResult.AvgAttributePaths(resultAggregationInputDto.AvgAttributePaths.ToArray());
-            }
-
-            if (resultAggregationInputDto.SumAttributePaths != null)
-            {
-                aggregateResult.SumAttributePaths(resultAggregationInputDto.SumAttributePaths.ToArray());
-            }
-        }
-
-        if (ctx.TryGetArgument(Statics.GeoNearFilterArg, out NearGeospatialFilterDto? nearGeospatialFilterDto))
-        {
-            var point = new Point(new Position(nearGeospatialFilterDto.Point.Coordinates.Latitude,
-                nearGeospatialFilterDto.Point.Coordinates.Longitude));
-            queryOptions.NearGeospatialFilter(nearGeospatialFilterDto.AttributeName, point,
-                nearGeospatialFilterDto.MinDistance, nearGeospatialFilterDto.MaxDistance);
-        }
-
-        return queryOptions;
     }
 
     private static void GetFieldAggregation(FieldGroupByAggregationInputDto? fieldAggregationInputDto,

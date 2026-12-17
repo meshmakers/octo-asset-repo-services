@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- AB#8917 New: aggregations at the GraphQL API are bounded (Feature AB#10603). Two new keys of the `RuntimeQueryGuard`
+  section: `MaxAggregationEntityCount` (default 10000; `OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) bounds the
+  entities one aggregation loads, `MaxGroups` (default 1000; `OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) the groups of a
+  grouping. They apply to the rows of stored and transient (grouping) aggregation queries and to `aggregation` /
+  `fieldAggregations` of entity and association connections, for every resolver, data loader and nested connection of
+  a request (the engine bound of engine-mongodb AB#8917, set per request by the document executor). Mode `Warn`
+  (default): the query runs unchanged, a warning and the metric `octo.asset.runtime_query.aggregation_above_limit`
+  record it. Mode `Enforce`: refused with the new GraphQL code `ASSET1009` (`parameters`: `ckTypeId`, `limitKind`,
+  `limit`, `setting`; the entity load stops after limit + 1 documents). Mode `Off`: unchanged. Results below the limits
+  are unchanged. Needs octo-construction-kit-engine-mongodb with AB#8917.
+
+- AB#11212 Fix: the fields of a transient or persisted query (`rows`, `aggregations` and every alias of them) each read
+  with their own query options. They shared one mutable `RtEntityQueryOptions`, so the field that resolved first left
+  its aggregation specs, attribute selection, navigation filter mode or field filters in the next field's read: `rows`
+  next to an `aggregations` of a large attribute read that attribute for every row, and an aliased persisted `rows`
+  inherited its sibling's `fieldFilter`. The parent now keeps the query's arguments
+  (`ResolveConnectionContextExtensions.ReadQueryOptionsArguments`) or definition, and every field builds its own options
+  from them. Same results and the same number of reads for a request without siblings; no schema change.
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`
