@@ -11,6 +11,13 @@
   `FileSystemBaselineDataPermissionResolver` passes the engine's `DefaultReadPolicy` through. GraphQL queries (typed and
   generic) carry the rule through the engine filter; tests with a role-less client, an unrelated role and a reader role
   for each path. Needs octo-construction-kit-engine-mongodb with AB#11227.
+  Three more read paths judged only the data-policy table and now follow the caller's read filter too:
+  `runtime.documentAuditTrail` reads the document with the caller's own session (a document the caller cannot read
+  answers an empty list); the `LargeBinaries` download answers 404 when the filter hides the owning entity's type; a
+  static `Read` method of a type the filter hides from the caller in full is `NotVisible`. Since the point read by id
+  applies the caller's read filter (engine-mongodb AB#11227), the update checks read the stored entity raw: record-member
+  preservation of an entity update and of a query-row update, and the stored-query write guard, so a caller who may
+  write but not read an entity keeps its stored Hidden and ReadOnly members.
 
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other

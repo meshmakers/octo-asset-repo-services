@@ -21,7 +21,7 @@ plus the audit flag, and the error `CkMethodDataPermissionErrors`), `CkMethodTar
 - **Data action** = `CkMethodAuthorization.Resolve(definition.Authorization)`: `Write` by default, `Read` if the method declares `authorization.dataAccess: Read` (the declaration only reaches a
   tenant's CK cache once engine-mongodb persists it, until then every method is `Write`, the stricter default).
 - **`allowSelf` does not exempt the check.** A user whose role has no grant on the record is refused on their own record; the model must grant it (e.g. OwnedOnly).
-- **Static methods** (no target): `EvaluateTypeAsync` on the declaring type only. A type the caller cannot read at all is `METHOD_FORBIDDEN` (there is no target to hide), not "not found".
+- **Static methods** (no target): `EvaluateTypeAsync` on the declaring type only; a `Read` method also asks the caller's read filter (`IDataSecurityFilterFactory`, AB#11227), since the type check judges the data policies only and not the default reader rule (AB#10501). A type the caller cannot read at all (by a policy or the default reader rule in Enforce) is `METHOD_FORBIDDEN` (there is no target to hide), not "not found".
 - **Audit-only policy**: the call passes; the engine publishes its audit event (`publishAudit: true`) and the gateway logs one Information line (method id, invocation id, tenant, action).
 - **No leaks**: refusal log lines name method id, invocation id, tenant and action, never the target id, parameters or token; error texts are fixed.
 - Handlers run with service rights (option A, the current state); the caller-bound handler session is the later end state and not built yet.

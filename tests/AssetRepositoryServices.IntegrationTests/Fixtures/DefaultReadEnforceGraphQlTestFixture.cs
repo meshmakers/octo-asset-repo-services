@@ -19,13 +19,24 @@ public class DefaultReadEnforceGraphQlTestFixture : GraphQlTestFixture
         Services.AddSingleton<IDataPermissionResolver>(new EnforcingReadResolver());
     }
 
+    /// <summary>
+    ///     The replacement set of the test model (AB#11227), like the default one of System.Identity: a caller in the broad
+    ///     reader set reads the test model's types only with this role too. A <c>TenantReader</c> without it reads the
+    ///     System types (stored queries among them) but not the entities of the test model.
+    /// </summary>
+    public const string TestModelReaderRole = "TestModelReader";
+
     private sealed class EnforcingReadResolver : IDataPermissionResolver
     {
         private static readonly Task<RtDataPolicyTable> EmptyTable = Task.FromResult(new RtDataPolicyTable([]));
 
         public RtDefaultReadPolicy? DefaultReadPolicy { get; } = new(RtDefaultReadMode.Enforce,
             RtDefaultReadPolicy.DefaultRoles, RtDefaultReadPolicy.DefaultRolesByModel,
-            RtDefaultReadPolicy.DefaultReplacementRolesByModel);
+            new Dictionary<string, IReadOnlyList<string>>(RtDefaultReadPolicy.DefaultReplacementRolesByModel,
+                StringComparer.Ordinal)
+            {
+                ["AssetRepositoryIntegrationTest"] = [TestModelReaderRole]
+            });
 
         public Task<RtDataPolicyTable> GetPolicyTableAsync(IRuntimeRepository runtimeRepository) => EmptyTable;
 

@@ -25,8 +25,9 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Mapping;
 ///     </list>
 ///     <c>Secret</c> members are left out of the copy, as on every other update: the engine carries them over itself
 ///     (AB#5533). A cell that writes the whole record attribute (no member path) is not merged. The stored entity is read
-///     with the request session (the caller's data permissions, inside the request transaction); an entity the caller
-///     cannot see is not merged.
+///     raw with the request session (inside the request transaction, AB#11227): the caller's read filter does not
+///     apply, so a caller who may write but not read the entity still keeps its stored members. The merge only feeds
+///     the update document; nothing of the stored entity is returned to the caller.
 /// </summary>
 internal static class QueryRowRecordMerge
 {

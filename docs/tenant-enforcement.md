@@ -144,8 +144,11 @@ other admin roles not enough, role allowed, 403 body with code through a TestSer
 
 Every stream-data read resolver calls `DataPermissionStreamGuard.EnsureStreamReadAllowedAsync`; it first runs
 `GraphQL/Utils/StreamDataReadRoleGate`: the caller must hold one of the tenant roles `StreamDataReader`, `StreamDataWriter` or
-`StreamDataAdmin` (both `role` claim spellings, `TenantRoleAuthorizationHandler.HasTenantRole`), then the data-policy check
- applies as before. Before the role gate the GraphQL endpoint (`AuthenticatedUserPolicyGraphApi`, authenticated user only)
+`StreamDataAdmin` (both `role` claim spellings, `TenantRoleAuthorizationHandler.HasTenantRole`), then the caller's read filter
+(`IDataSecurityFilterFactory`, data policies and the default reader rule) must let it read the archive's type and every type
+derived from it in full, then the data-policy check applies as before. In Enforce a caller that holds only a stream-data role and
+no role of the type's reader set is therefore refused ("Access denied: missing read permission on '<type>' for stream data."),
+also in a tenant without any data policy; in AuditOnly the read passes. The `…Events` subscriptions use the same check. Before the role gate the GraphQL endpoint (`AuthenticatedUserPolicyGraphApi`, authenticated user only)
 let every token of the tenant read all stream data of types without a data policy.
 
 | Setting | Env | Values |
