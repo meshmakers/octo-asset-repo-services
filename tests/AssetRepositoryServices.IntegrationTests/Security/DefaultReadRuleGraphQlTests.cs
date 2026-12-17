@@ -102,6 +102,70 @@ public class DefaultReadRuleGraphQlTests
         result.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(result));
     }
 
+    /// <summary>
+    ///     AB#11227: the default writer rule (AuditOnly here) lets a role-less client write what the default reader rule hides
+    ///     from it. The record-member preservation of an update reads the stored entity raw: the point read by id applies the
+    ///     caller's read filter and would return nothing, and the stored Hidden and ReadOnly members would be lost.
+    /// </summary>
+    [Fact]
+    public async Task UpdateWithoutReaderRole_KeepsTheStoredProtectedRecordMembers()
+    {
+        const string recordThing = "AssetRepositoryIntegrationTest/RecordAccessThing";
+        const string collectionSuffix = "AssetRepositoryIntegrationTestRecordAccessThing";
+        var create = await _fixture.ExecuteGraphQlAsync("""
+            mutation { runtime { assetRepositoryIntegrationTestRecordAccessThings {
+              create(entities: [{ name: "ab11227-preserve", detail: { label: "label-1", ref: "dummy-ref-11227" } }]) { rtId } } } }
+            """, user: Reader);
+        var createJson = _fixture.SerializeGraphQl(create);
+        create.Errors.Should().BeNullOrEmpty(createJson);
+        var rtId = JObject.Parse(createJson)
+            .SelectToken("data.runtime.assetRepositoryIntegrationTestRecordAccessThings.create[0].rtId")!
+            .Value<string>()!;
+        await _fixture.SetRawAttributeValueInMongoDb(rtId, "detail.attributes.note",
+            new MongoDB.Bson.BsonString("dummy-hidden-note-11227"), collectionSuffix);
+
+        (await GenericRowsOfAsync(recordThing, rtId, RoleLess)).Should()
+            .Be(0, "the role-less client cannot read the entity (test is not vacuous)");
+
+        var variables = JsonSerializer.Serialize(new
+        {
+            entities = new[]
+            {
+                new
+                {
+                    rtId,
+                    item = new
+                    {
+                        ckTypeId = recordThing,
+                        attributes = new[] { new { attributeName = "detail", value = (object)new { label = "label-2" } } }
+                    }
+                }
+            }
+        });
+        var update = await _fixture.ExecuteGraphQlAsync("""
+            mutation ($entities: [RtEntityUpdate!]!) {
+              runtime { runtimeEntities { update(entities: $entities) { rtId } } }
+            }
+            """, variables, RoleLess);
+        update.Errors.Should().BeNullOrEmpty(_fixture.SerializeGraphQl(update));
+
+        var detail = (await _fixture.ReadRawAttributeValueFromMongoDb(rtId, "detail", collectionSuffix)).AsBsonDocument;
+        var attributes = detail["attributes"].AsBsonDocument;
+        attributes["label"].AsString.Should().Be("label-2");
+        attributes["ref"].AsString.Should().Be("dummy-ref-11227");
+        attributes["note"].AsString.Should().Be("dummy-hidden-note-11227");
+    }
+
+    private async Task<int> GenericRowsOfAsync(string ckTypeId, string rtId, ClaimsPrincipal caller)
+    {
+        var result = await _fixture.ExecuteGraphQlAsync($$"""
+            query { runtime { runtimeEntities(ckId: "{{ckTypeId}}", rtIds: ["{{rtId}}"]) { items { rtId } } } }
+            """, user: caller);
+        var json = _fixture.SerializeGraphQl(result);
+        result.Errors.Should().BeNullOrEmpty(json);
+        return JObject.Parse(json).SelectToken("data.runtime.runtimeEntities.items")!.Count();
+    }
+
     private const string Subscription = """
         subscription { assetRepositoryIntegrationTestCustomerEvents(updateTypes: [INSERT]) { items { updateState } } }
         """;
