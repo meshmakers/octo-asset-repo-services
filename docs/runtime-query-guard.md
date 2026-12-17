@@ -342,7 +342,7 @@ distinct values. Mapped in `ResolveConnectionContextExtensions` and the `Unhandl
 - Aggregation bounds (AB#8917): integration
   `tests/AssetRepositoryServices.IntegrationTests/GraphQL/Queries/RuntimeAggregationBoundGraphQlTests.cs` (groups above
   `MaxGroups` per mode on transient, persisted and entity-connection groupings; results within the limits equal to `Off`;
-  the entity bound with the MongoDB profiler's loaded-document count; top-level and nested association connections;
+  the entity bound with the MongoDB profiler's loaded-document count; the top-level entity connection;
   parallel requests with their own scope; Secret attributes still refused); engine-mongodb `RuntimeAggregationBoundTests`.
 - Page past the end: unit `ConnectionPastTheEndTests`, integration `PagePastTheEndTests` (every nested form with a
   shared cursor; top-level forms still `INCOMPLETE_SLICE`).

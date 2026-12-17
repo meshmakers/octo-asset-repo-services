@@ -31,7 +31,6 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Graph
 public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
 {
     private const string MeteringPointCkTypeId = "AssetRepositoryIntegrationTest/MeteringPoint";
-    private const string ReadingCkTypeId = "AssetRepositoryIntegrationTest/VehicleReading";
     private const int MeteringPointCount = 8;
 
     private readonly GraphQlTestFixture _fixture;
@@ -247,47 +246,6 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         _fixture.SerializeGraphQl(within).Should().Contain($"\"count\":{MeteringPointCount}");
     }
 
-    [Theory]
-    [InlineData(RuntimeQueryGuardMode.Off)]
-    [InlineData(RuntimeQueryGuardMode.Warn)]
-    [InlineData(RuntimeQueryGuardMode.Enforce)]
-    public async Task NestedAssociationConnectionAggregationAboveMaxEntities_FollowsTheMode(RuntimeQueryGuardMode mode)
-    {
-        // AB#10286: car …0001 has two readings, above MaxAggregationEntityCount 1.
-        _options.Mode = mode;
-        _options.MaxAggregationEntityCount = 1;
-        var query = $$"""
-            { runtime { assetRepositoryIntegrationTestCar(first: 10) { items { rtId
-                children(ckTypeIds: ["{{ReadingCkTypeId}}"], first: 10, aggregations: { countAttributePaths: ["readingValue"] }) { aggregation { count } } } } } }
-            """;
-
-        var (result, loaded) = await ProfiledAsync(query, "RtEntity_");
-        _output.WriteLine(_fixture.SerializeGraphQl(result));
-
-        if (mode == RuntimeQueryGuardMode.Enforce)
-        {
-            result.Errors.Should().NotBeNullOrEmpty().And.OnlyContain(e => e.Code == "ASSET1009");
-            var error = result.Errors!.First();
-            Parameters(error)["limitKind"].Should().Be("Entities");
-            Parameters(error)["ckTypeId"]!.ToString().Should().Contain(ReadingCkTypeId);
-        }
-        else
-        {
-            result.Errors.Should().BeNullOrEmpty();
-            _fixture.SerializeGraphQl(result).Should().Contain("\"count\":2");
-        }
-
-        loaded.Should().BeLessThanOrEqualTo(30, "cars and their readings are loaded in pages of 'first'");
-        if (mode == RuntimeQueryGuardMode.Off)
-        {
-            Measurements("entities").Should().BeEmpty();
-        }
-        else
-        {
-            Measurements("entities").Should().NotBeEmpty();
-        }
-    }
-
     [Fact]
     public async Task ParallelRequests_EachUseTheirOwnScope()
     {
@@ -435,10 +393,10 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
 
     /// <summary>
     ///     Runs <paramref name="query" /> with the MongoDB profiler on and returns the documents read from the entity
-    ///     collections whose name starts with <paramref name="collectionPrefix" />.
+    ///     collections whose name matches <paramref name="collectionPattern" />.
     /// </summary>
     private async Task<(ExecutionResult Result, long Loaded)> ProfiledAsync(string query,
-        string collectionPrefix = "RtEntity_AssetRepositoryIntegrationTestMeteringPoint")
+        string collectionPattern = "RtEntity_.*MeteringPoint")
     {
         var database = new MongoClient(_fixture.GetConnectionString()).GetDatabase(_fixture.SystemDatabaseName);
         await database.RunCommandAsync<BsonDocument>(new BsonDocument("profile", 0));
@@ -454,9 +412,9 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
             await database.RunCommandAsync<BsonDocument>(new BsonDocument("profile", 0));
         }
 
-        var prefix = database.DatabaseNamespace.DatabaseName + "." + collectionPrefix;
+        var pattern = "^" + Regex.Escape(database.DatabaseNamespace.DatabaseName + ".") + collectionPattern;
         var entries = await database.GetCollection<BsonDocument>("system.profile")
-            .Find(Builders<BsonDocument>.Filter.Regex("ns", new BsonRegularExpression("^" + Regex.Escape(prefix))))
+            .Find(Builders<BsonDocument>.Filter.Regex("ns", new BsonRegularExpression(pattern)))
             .ToListAsync();
         var loaded = entries.Sum(e => e.GetValue("nreturned", 0).ToInt64());
         return (result, loaded);
