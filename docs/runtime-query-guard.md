@@ -303,8 +303,10 @@ labels `tenant`, `ck_type`, `client_id`, `mode` and `limit_kind` (`entities` / `
 
 `limitKind` is `Entities` (setting `RuntimeQueryGuard:MaxAggregationEntityCount`, message "matches more than … entities")
 or `Groups` (setting `RuntimeQueryGuard:MaxGroups`). `ckTypeId` is the runtime CK type id; for a nested association
-connection the target CK types joined by `,`. Paging does not help: narrow the filter or group by attributes with fewer
-distinct values. Mapped in `ResolveConnectionContextExtensions` and the `UnhandledExceptionDelegate`
+connection the target CK types joined by `,`. Paging the rows or groups of an aggregation query does not help (the limits
+count every matching entity and group before the page): narrow the filter or group by attributes with fewer
+distinct values. The `aggregation` of an entity connection covers only its loaded page, so a smaller `first` keeps it
+within the entity limit. Mapped in `ResolveConnectionContextExtensions` and the `UnhandledExceptionDelegate`
 (`RuntimeAggregationLimitError`).
 
 ## How to page and count
