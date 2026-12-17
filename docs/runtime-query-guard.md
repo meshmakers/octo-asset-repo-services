@@ -127,7 +127,8 @@ the asset repository from the loaded entities (the engine's `CalculateAggregatio
 loading them: without `first` they are classified like `items` - a **caller-visible contract change once `Enforce` is
 on** (no behaviour change in `Warn`). The `rows` of a simple query follow the rule of the next paragraph; the
 aggregation and grouping aggregation queries of persisted and transient queries are not affected (their rows are
-aggregates).
+aggregates) - the number of entities they aggregate and the number of groups they yield are bounded separately, see
+[Aggregation bounds](#aggregation-bounds-ab8917).
 
 **The `rows` of a persisted or transient simple query** answer a selection of `totalCount`, `pageInfo` and/or
 `__typename` without items from the server-side count (`CountRtEntitiesGraphByTypeAsync`), with and without `first`; no
@@ -173,6 +174,8 @@ Section `RuntimeQueryGuard` (`RuntimeQueryGuardOptions`), environment variables 
 |---|---|---|
 | `Mode` (`OCTO_RUNTIMEQUERYGUARD__MODE`) | `Off`, `Warn`, `Enforce` | `Warn` |
 | `MaxPageSize` (`OCTO_RUNTIMEQUERYGUARD__MAXPAGESIZE`) | positive integer; values below 1 fall back to the default | `1000` |
+| `MaxGroups` (`OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds-ab8917)) | `1000` |
+| `MaxAggregationEntityCount` (`OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) | positive integer; values below 1 fall back to the default ([Aggregation bounds](#aggregation-bounds-ab8917)) | `10000` |
 
 The options are read per query (`IOptionsMonitor`).
 
@@ -234,6 +237,75 @@ inside an entity the message starts with `The to-many navigation '<field path>' 
 parent. ASSET1007 belongs to
 the ASSET error family until a coded error contract exists; it moves there then.
 
+## Aggregation bounds (AB#8917)
+
+An aggregation is computed in the asset repository from the entities the engine loads (`CalculateAggregations` of
+engine-mongodb; MongoDB `$group` push-down is a follow-up). Two bounds keep that load and its result small, for every
+runtime-entity aggregation of a GraphQL request:
+
+- `MaxAggregationEntityCount`: the most entities one aggregation may load - scalar and grouping, the `rows` of a
+  persisted or transient aggregation / grouping aggregation query, and `aggregation` / `fieldAggregations` of an entity
+  connection, top-level and nested (AB#10286).
+- `MaxGroups`: the most groups one grouping aggregation may yield - `fieldAggregations` (`groupBy`) of an entity
+  connection and the rows of a grouping aggregation query. `first`/`offset` page those groups and `totalCount` is the
+  number of groups; no path builds more than `MaxGroups` groups in `Enforce`.
+
+| Mode | Aggregation above a bound |
+|---|---|
+| `Off` | runs unchanged; no check, no log, no metric |
+| `Warn` | runs unchanged; one warning and the metric `octo.asset.runtime_query.aggregation_above_limit` |
+| `Enforce` | refused with `ASSET1009`; warning and metric as in `Warn`. The engine reads at most `MaxAggregationEntityCount` + 1 documents (`$limit`) and stops counting groups at `MaxGroups` + 1, so the refusal itself loads no unbounded set |
+
+How it works: `TenantDocumentExecutor` sets the bounds of the request (`RuntimeQueryGuard.CreateAggregationLimits`) as an
+engine scope (`RuntimeAggregationBound.Use`, an `AsyncLocal`) around the execution, so every resolver, data loader and
+nested connection of that request uses them and no other request sees them. The engine captures the scope when it builds
+the query and checks the loaded entities and the groups before it computes a value. Callers of the engine without a
+scope - in-process calls of the asset repository, and other engine-direct callers such as the MCP tools - fall back to
+the host's `RuntimeReadGuard` (`MaxResultTake`, `MaxGroups`; engine-mongodb `docs/runtime-read-guard.md`) and without
+one are not bounded, as before (known gap: the MCP interim pre-count AB#10356 stays until the MCP tools use the engine
+bound).
+
+The default entity bound is 10000 rather than 100000: the aggregation load reads only the aggregated and group-by
+attributes when every path is a root attribute (AB#10604); any other path and the aggregations of entity connections read
+whole documents.
+
+The Secret-attribute checks (AB#5533, `Query.AddFieldAggregation`) and data permissions run before the bound: a Secret
+attribute is never aggregatable, also within the limits.
+
+Warning (ids only, as for unbounded queries):
+
+```
+Runtime-entity aggregation above its groups limit 1000 (found at least 1001) on CK type Basic.Energy/EdaMessage in
+tenant sbeg, client octo-mcp, mode enforce, refused True (AB#8917)
+```
+
+Counter `octo.asset.runtime_query.aggregation_above_limit` (Prometheus: `octo_asset_runtime_query_aggregation_above_limit_total`),
+labels `tenant`, `ck_type`, `client_id`, `mode` and `limit_kind` (`entities` / `groups`).
+
+### Error ASSET1009
+
+```json
+{
+  "message": "The grouping aggregation on CK type 'Basic.Energy/EdaMessage' yields more than 1000 groups and was refused. Group by attributes with fewer distinct values or narrow the filter. Error id 811f….",
+  "extensions": {
+    "code": "ASSET1009",
+    "errorId": "811f…",
+    "parameters": {
+      "ckTypeId": "Basic.Energy/EdaMessage",
+      "limitKind": "Groups",
+      "limit": 1000,
+      "setting": "RuntimeQueryGuard:MaxGroups"
+    }
+  }
+}
+```
+
+`limitKind` is `Entities` (setting `RuntimeQueryGuard:MaxAggregationEntityCount`, message "matches more than … entities")
+or `Groups` (setting `RuntimeQueryGuard:MaxGroups`). `ckTypeId` is the runtime CK type id; for a nested association
+connection the target CK types joined by `,`. Paging does not help: narrow the filter or group by attributes with fewer
+distinct values. Mapped in `ResolveConnectionContextExtensions` and the `UnhandledExceptionDelegate`
+(`RuntimeAggregationLimitError`).
+
 ## How to page and count
 
 - Page: `first: <n ≤ MaxPageSize>` and `after: <endCursor of the previous page>` until `pageInfo.hasNextPage` is false.
@@ -267,6 +339,11 @@ the ASSET error family until a coded error contract exists; it moves there then.
   (`Car.children` to-many, `VehicleReading.parent` to-one, generic targets/definitions, and a test that every
   connection of entities inside an entity in the real schema is wrapped; indirect count-only forms,
   aggregations without `first`, `after` without `first` in the count and the item path, in `Warn` and `Enforce`).
+- Aggregation bounds (AB#8917): integration
+  `tests/AssetRepositoryServices.IntegrationTests/GraphQL/Queries/RuntimeAggregationBoundGraphQlTests.cs` (groups above
+  `MaxGroups` per mode on transient, persisted and entity-connection groupings; results within the limits equal to `Off`;
+  the entity bound with the MongoDB profiler's loaded-document count; top-level and nested association connections;
+  parallel requests with their own scope; Secret attributes still refused); engine-mongodb `RuntimeAggregationBoundTests`.
 - Page past the end: unit `ConnectionPastTheEndTests`, integration `PagePastTheEndTests` (every nested form with a
   shared cursor; top-level forms still `INCOMPLETE_SLICE`).
 - Count-only forms: `NestedAssociationTakeReachesRepositoryTests` (take 0 for direct and indirect
