@@ -279,7 +279,8 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
 
     private static List<string> GroupKeys(JToken rows) => rows["items"]!
         .Select(item => item.SelectToken("cells.items")!
-            .First(cell => cell["attributePath"]!.Value<string>() == "meteringPointNumber")["value"]!.ToString())
+            .First(cell => string.Equals(cell["attributePath"]!.Value<string>(), "meteringPointNumber",
+                StringComparison.OrdinalIgnoreCase))["value"]!.ToString())
         .ToList();
 
     [Fact]
