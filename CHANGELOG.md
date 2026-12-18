@@ -7,8 +7,10 @@
   `navigationFilterMode` and aggregated - and loaded - every entity of the CK type. **Visible effect:** for a stored
   query with field filters, counts, sums, minimum, maximum, average and groups of `aggregations` now cover the filtered
   entities only; a query with a column over an N association also counts the entities without an association, as
-  `rows` shows them; the stored `navigationFilterMode` applies to navigation columns; and `aggregations(first: n)` covers
-  the first n entities in the stored sort order. Unchanged are the `aggregations` of a stored query without filters,
+  `rows` shows them; the stored `navigationFilterMode` applies to navigation columns; and with
+  `aggregations(first: n)` the statistics (sum, minimum, maximum, average) cover the first n entities in the stored sort
+  order, while `count` is the number of all filtered entities, so sum divided by `count` is not the average (existing
+  behaviour of `count`, changes with AB#11255). Unchanged are the `aggregations` of a stored query without filters,
   navigation columns and a sorted page, the `rows` of every stored query, and the MeshBoard, Studio, Office, MCP, report
   and pipeline readers (none selects this field). A stored filter on a Secret attribute is
   refused for `aggregations` as it is for `rows`. A filter without a match yields count and sum 0 and `null` for
