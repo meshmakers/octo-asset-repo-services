@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- AB#11250 Fix (results change): `aggregations` of a stored query (`runtimeQuery(rtId) { items { aggregations } }`) now
+  uses the same set of entities as its `rows`. Before, it ignored the stored field filters and the stored
+  `navigationFilterMode` and aggregated - and loaded - every entity of the CK type. **Visible effect:** for a stored
+  query with field filters, counts, sums, minimum, maximum, average and groups of `aggregations` now cover the filtered
+  entities only; a query with a column over an N association also counts the entities without an association, as
+  `rows` shows them. Stored queries without filters, the `rows` of every stored query, and the MeshBoard, Studio, Office,
+  MCP, report and pipeline readers (none selects this field) are unchanged. A stored filter on a Secret attribute is
+  refused for `aggregations` as it is for `rows`. No schema change. Known gap of `rows` and therefore of `aggregations`:
+  stored text search, attribute search and association (`::`) filters are not evaluated (AB#11299).
+- AB#11257 Fix: `aggregation` and `fieldAggregations` of a nested association connection (typed navigations,
+  `associations(...)`, `associations { targets(...) }`, direct and indirect) return the value of each parent's page
+  instead of `null`. The bounds of AB#8917 apply as before (`ASSET1009` in `Enforce`, warning and metric in `Warn`). Known
+  gap: with `direction: ANY` both stay `null` (AB#11301).
 - AB#11227 Fix (breaking with the default reader rule in Enforce): the GraphQL read surfaces outside the query filter
   honour the engine's default reader rule (AB#10501). `DataPermissionStreamGuard` judges the caller with the read filter
   the queries use: a `…Events` subscription or a stream-data read of a type the caller cannot fully read (no role of

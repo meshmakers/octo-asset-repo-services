@@ -135,17 +135,23 @@ internal static class ConnectionUtils
     /// <param name="context">The connection context with the paging arguments.</param>
     /// <param name="pageStart">The offset the page was loaded from (the <c>after</c> offset, 0 without it).</param>
     /// <param name="totalCount">The parent's total.</param>
+    /// <param name="aggregationResult">The aggregation of the parent's page, null when none was asked for.</param>
+    /// <param name="fieldAggregationResults">The groups of the parent's page, null when none were asked for.</param>
     public static OctoConnection<TSource> ToNestedOctoConnection<TSource, TParent>(
         IEnumerable<TSource> slice,
         IResolveConnectionContext<TParent> context,
         int pageStart,
-        int totalCount)
+        int totalCount,
+        AggregationResult? aggregationResult = null,
+        IEnumerable<FieldAggregationResult>? fieldAggregationResults = null)
     {
         var sliceList = slice as IList<TSource> ?? slice.ToList();
         if (sliceList.Count == 0 && pageStart >= totalCount)
         {
             return new OctoConnection<TSource>
             {
+                Aggregation = aggregationResult,
+                FieldAggregations = fieldAggregationResults,
                 Edges = new List<Edge<TSource>>(),
                 TotalCount = totalCount,
                 PageInfo = new PageInfo
@@ -158,7 +164,8 @@ internal static class ConnectionUtils
             };
         }
 
-        return ToOctoConnection(sliceList, context, totalCount > 0 ? pageStart : 0, totalCount);
+        return ToOctoConnection(sliceList, context, totalCount > 0 ? pageStart : 0, totalCount,
+            aggregationResult, fieldAggregationResults);
     }
 
     public static Connection<TSource> ToConnection<TSource, TParent>(

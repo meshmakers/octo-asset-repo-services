@@ -483,7 +483,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                     resultSet.Items.Select(CreateRtEntityDto),
                     ctx,
                     offset.GetValueOrDefault(0),
-                    (int)resultSet.TotalCount));
+                    (int)resultSet.TotalCount,
+                    resultSet.AggregationResult, resultSet.FieldAggregationResult));
         }
         catch (Exception e)
         {
@@ -583,7 +584,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                         resultSet.Items.Select(CreateRtEntityDto),
                         arg,
                         offset.GetValueOrDefault(0),
-                        (int)resultSet.TotalCount));
+                        (int)resultSet.TotalCount,
+                        resultSet.AggregationResult, resultSet.FieldAggregationResult));
             }
             else
             {
@@ -616,7 +618,8 @@ internal sealed class RtEntityDtoType : ObjectGraphType<RtEntityDto>
                         resultSet.Items.Select(CreateRtEntityDto),
                         arg,
                         offset.GetValueOrDefault(0),
-                        (int)resultSet.TotalCount));
+                        (int)resultSet.TotalCount,
+                        resultSet.AggregationResult, resultSet.FieldAggregationResult));
             }
         }
         catch (Exception e)

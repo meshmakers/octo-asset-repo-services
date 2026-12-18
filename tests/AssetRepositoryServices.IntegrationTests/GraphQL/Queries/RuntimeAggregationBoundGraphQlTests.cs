@@ -19,8 +19,7 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Graph
 /// <summary>
 ///     The aggregation bounds <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> and
 ///     <c>RuntimeQueryGuard:MaxGroups</c> at the GraphQL API, per mode and per entry point (transient and stored
-///     aggregation queries, top-level entity connections, nested association connections - their value is not exposed
-///     yet). Enforce refuses with
+///     aggregation queries, top-level entity connections, nested association connections). Enforce refuses with
 ///     <c>ASSET1009</c>, Warn runs and counts, Off is unchanged. The entity cap is proven with the MongoDB profiler: the
 ///     refused aggregation reads at most the limit + 1 documents.
 /// </summary>
@@ -341,14 +340,12 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
     [InlineData(RuntimeQueryGuardMode.Off)]
     [InlineData(RuntimeQueryGuardMode.Warn)]
     [InlineData(RuntimeQueryGuardMode.Enforce)]
-    public async Task NestedAssociationConnectionAggregation_IsBoundedButItsValueIsNotExposed(
+    public async Task NestedAssociationConnectionAggregation_IsBoundedAndReturnsItsValue(
         RuntimeQueryGuardMode mode)
     {
         // The nested association connection computes its aggregation inside the request's RuntimeAggregationBound
-        // scope (Enforce refuses with ASSET1009, Warn counts), but does not pass the value on
-        // (ConnectionUtils.ToNestedOctoConnection), so 'aggregation' is null where it runs: a known gap.
-        // When that is fixed, the null assertion fails here and the test must assert the value instead - the bound
-        // assertions stay. Car …0001 has two readings, above MaxAggregationEntityCount 1.
+        // scope (Enforce refuses with ASSET1009, Warn counts) and returns the value where it runs.
+        // Car …0001 has two readings, above MaxAggregationEntityCount 1; car …0002 has none.
         _options.Mode = mode;
         _options.MaxAggregationEntityCount = 1;
         var query = $$"""
@@ -377,10 +374,12 @@ public sealed class RuntimeAggregationBoundGraphQlTests : IDisposable
         result.Errors.Should().BeNullOrEmpty();
         var cars = JObject.Parse(_fixture.SerializeGraphQl(result))
             .SelectToken("data.runtime.assetRepositoryIntegrationTestCar.items")!.ToList();
-        cars.Should().NotBeEmpty();
-        cars.Select(c => c.SelectToken("children.aggregation"))
-            .Should().OnlyContain(a => a == null || a.Type == JTokenType.Null,
-                "the nested aggregation value is not exposed yet");
+        cars.ToDictionary(c => c["rtId"]!.Value<string>()!,
+                c => c.SelectToken("children.aggregation.count")!.Value<int>())
+            .Should().BeEquivalentTo(new Dictionary<string, int>
+            {
+                ["67000004dddd4444eeee0001"] = 2, ["67000004dddd4444eeee0002"] = 0
+            });
         if (mode == RuntimeQueryGuardMode.Off)
         {
             Measurements("entities").Should().BeEmpty();

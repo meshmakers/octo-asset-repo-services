@@ -104,6 +104,7 @@ internal class RtEntityAssociationType : ObjectGraphType
             ? ConnectionUtils.ToCountOnlyOctoConnection<RtEntityDto, RtEntityDto>(ctx, resultSet.TotalCount)
             : ConnectionUtils.ToNestedOctoConnection(
                 resultSet.Items.Select(RtEntityDtoType.CreateRtEntityDto), ctx,
-                offset.GetValueOrDefault(0), (int)resultSet.TotalCount));
+                offset.GetValueOrDefault(0), (int)resultSet.TotalCount,
+                resultSet.AggregationResult, resultSet.FieldAggregationResult));
     }
 }
