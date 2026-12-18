@@ -92,6 +92,31 @@ public sealed class StoredQueryAggregationFilterTests
     }
 
     [Fact]
+    public async Task StoredFilterWithoutAMatch_HasNoMinimumMaximumAndAverage()
+    {
+        var noMatch = Filter("meterReading", "LESS_THAN", "0");
+        await using var simple = await CreateAsync("SimpleRtQuery", MeteringPoint, """["name"]""", noMatch);
+        await using var aggregation = await CreateAsync("AggregationRtQuery", MeteringPoint, """
+            [{ attributePath: "meterReading", aggregationType: MINIMUM },
+             { attributePath: "meterReading", aggregationType: MAXIMUM },
+             { attributePath: "meterReading", aggregationType: AVERAGE }]
+            """, noMatch);
+
+        var item = await RunAsync(simple, """
+            aggregations(aggregations: { minValueAttributePaths: ["meterReading"],
+                maxValueAttributePaths: ["meterReading"], avgAttributePaths: ["meterReading"] }) {
+              items { count minStatistics { value } maxStatistics { value } avgStatistics { value } } }
+            """);
+        var rows = await RunAsync(aggregation, "rows { items { cells { items { attributePath value } } } }");
+
+        item.SelectToken("aggregations.items[0].count")!.Value<int>().Should().Be(0);
+        item.SelectTokens("aggregations.items[0].*[0].value").Should().HaveCount(3)
+            .And.OnlyContain(v => v.Type == JTokenType.Null);
+        rows.SelectTokens("rows.items[0].cells.items[*].value").Should().HaveCount(3)
+            .And.OnlyContain(v => v.Type == JTokenType.Null);
+    }
+
+    [Fact]
     public async Task GroupBy_GroupsOnlyTheEntitiesOfTheStoredFilter()
     {
         // Over 40000: two OK (45678, 156789) and the one in maintenance (42150). The whole type has 7 OK.
