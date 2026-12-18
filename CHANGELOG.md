@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- AB#11230 Fix: `Models/ExportRtByQuery` and `ExportRtByDeepGraph` answer a tenant that does not exist with the tenant
+  gate's 404 (caller of that tenant) / 403 (other caller) instead of 200 with the id of a job that then fails. They and
+  `ImportRt` check the tenant registry before they cache a file or enqueue a job; existing tenants are unaffected
+  (`docs/api-controllers.md`).
+
 - AB#11227 Fix (breaking with the default reader rule in Enforce): the GraphQL read surfaces outside the query filter
   honour the engine's default reader rule (AB#10501). `DataPermissionStreamGuard` judges the caller with the read filter
   the queries use: a `…Events` subscription or a stream-data read of a type the caller cannot fully read (no role of
@@ -44,8 +49,7 @@
 - AB#11140 Fix: `Models/*` REST actions and `LargeBinaries` `GET` answer a tenant that does not exist (never created or
   deleted) with the tenant gate's 404 (caller of that tenant) / 403 (other caller) instead of 500 with
   `InternalServerErrorDto`; their catch-alls let the tenant-not-found pass to the gate. `Models/{modelName}/MigrationHistory`
-  answers the same 404/403 instead of 200 with an empty history. Not covered yet:
-  `ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`, which only enqueue a job (`docs/api-controllers.md`).
+  answers the same 404/403 instead of 200 with an empty history (`docs/api-controllers.md`).
 - AB#10604 New: GraphQL runtime-entity queries read only the attributes their selection set asks for. The new
   `AttributeSelectionMapper` (`GraphQL/Utils`) maps the selection of `items`, `nodes` and `edges.node` - with aliases,
   named fragments and inline fragments, for every object type of a union or interface - to the engine's attribute
