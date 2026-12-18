@@ -153,28 +153,18 @@ public sealed class StoredQueryAggregationFilterTests
     }
 
     [Theory]
-    [InlineData("FILTER", 4)]
-    [InlineData("INCLUDE", 5)]
+    [InlineData("FILTER", 2)]
+    [InlineData("INCLUDE", 4)]
     public async Task StoredNavigationFilterMode_IsApplied(string mode, int expectedCount)
     {
-        // A fifth vehicle without a facility: FILTER drops it, INCLUDE keeps it.
-        var orphan = await CreateEntityAsync("assetRepositoryIntegrationTestCars", """
-            name: "AB11250 orphan", description: "no facility", licensePlate: "S-AB11250", year: 2024, numberOfDoors: 4
-            """);
-        try
-        {
-            await using var query = await CreateAsync("SimpleRtQuery", Vehicle,
-                $"""["name", "{FacilityName}"]""", "", $"navigationFilterMode: {mode}");
+        // Two of the four readings belong to a car, two to a truck: FILTER drops the truck readings.
+        await using var query = await CreateAsync("SimpleRtQuery", "AssetRepositoryIntegrationTest/VehicleReading",
+            """["name", "parent.assetRepositoryIntegrationTestCar->name"]""", "", $"navigationFilterMode: {mode}");
 
-            var item = await RunAsync(query, $"rows {{ totalCount }} {VehicleCount}");
+        var item = await RunAsync(query, $"rows {{ totalCount }} {VehicleCount}");
 
-            item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(expectedCount);
-            item.SelectToken("aggregations.items[0].count")!.Value<int>().Should().Be(expectedCount);
-        }
-        finally
-        {
-            await DeleteAsync(orphan, "AssetRepositoryIntegrationTest/Car");
-        }
+        item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(expectedCount);
+        item.SelectToken("aggregations.items[0].count")!.Value<int>().Should().Be(expectedCount);
     }
 
     [Fact]
