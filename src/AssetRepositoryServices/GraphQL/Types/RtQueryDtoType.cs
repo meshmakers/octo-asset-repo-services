@@ -15,6 +15,8 @@ using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
 using ZstdSharp.Unsafe;
 using GraphQL.Types.Relay.DataObjects;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
@@ -80,24 +82,38 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
                 throw AssetRepositoryException.SourceNotSet();
             }
 
+            if (rtQueryDto.UserContext is not QueryUserContext queryUserContext)
+            {
+                throw AssetRepositoryException.UserContextNotSet();
+            }
+
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
-            var queryOptions = context.GetQueryOptions();
+            // The aggregation covers the entities the stored query selects, as its rows do.
+            var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtQueryDto.AssociatedCkTypeId, queryOptions);
 
-            var columnPaths = rtQueryDto.Columns.Select(column => column.AttributePath);
-            var fieldFilterPaths = queryOptions.FieldFilters?.Select(ff => ff.AttributePath) ?? [];
-            var roleIdDirectionPairs = RtPathEvaluator.TokenizeAndGetNavigationPairsByRtCkId(ckCacheService,
-                tenantRepository.TenantId, rtQueryDto.AssociatedCkTypeId,
-                columnPaths.Concat(fieldFilterPaths));
+            var roleIdDirectionPairs = ApplyNavigation(ckCacheService, tenantRepository.TenantId, rtQueryDto,
+                queryOptions);
 
             var resultSet = await tenantRepository.GetRtEntitiesGraphByTypeAsync(sessionAccessor.Session,
                 rtQueryDto.AssociatedCkTypeId, queryOptions, roleIdDirectionPairs, offset,
                 context.First);
 
-            if (resultSet.AggregationResult == null)
+            var aggregationResult = resultSet.AggregationResult;
+            var fieldAggregationResult = resultSet.FieldAggregationResult;
+            if (aggregationResult == null && !resultSet.Items.Any())
+            {
+                // A paged read over a navigation filter answers an empty page without an aggregation.
+                var emptySet = new RtStatisticFunctions<RtEntity>(ckCacheService, tenantRepository.TenantId,
+                    queryOptions.ResultAggregation, queryOptions.FieldAggregation);
+                aggregationResult = emptySet.CalculateResultAggregation([]);
+                fieldAggregationResult = emptySet.CalculateFieldAggregation([]);
+            }
+
+            if (aggregationResult == null)
             {
                 throw AssetRepositoryException.AggregationResultNull();
             }
@@ -106,21 +122,51 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             return ConnectionUtils.ToOctoConnection([
                     new QueryAggregationResult(
                         resultSet.TotalCount,
-                        resultSet.AggregationResult.CountStatistics,
-                        resultSet.AggregationResult.MinStatistics,
-                        resultSet.AggregationResult.MaxStatistics,
-                        resultSet.AggregationResult.AvgStatistics,
-                        resultSet.AggregationResult.SumStatistics,
-                        resultSet.FieldAggregationResult)
+                        aggregationResult.CountStatistics,
+                        aggregationResult.MinStatistics,
+                        aggregationResult.MaxStatistics,
+                        aggregationResult.AvgStatistics,
+                        aggregationResult.SumStatistics,
+                        fieldAggregationResult)
                 ]
                 , context,
-                0, 1, resultSet.AggregationResult,
-                resultSet.FieldAggregationResult);
+                0, 1, aggregationResult,
+                fieldAggregationResult);
         }
         catch (Exception e)
         {
             return context.HandleException(e);
         }
+    }
+
+    /// <summary>
+    ///     The navigation pairs of a stored query's columns and field filters, with the navigation filter mode they need
+    ///     set on <paramref name="queryOptions" />. Shared by <c>rows</c> and <c>aggregations</c>, so both select the same
+    ///     entities. Association meta filters (<c>::</c>) are taken out of the field filters and become the
+    ///     count filter of their pair.
+    /// </summary>
+    private static List<NavigationPair> ApplyNavigation(ICkCacheService ckCacheService, string tenantId,
+        RtQueryDto rtQueryDto, RtEntityQueryOptions queryOptions)
+    {
+        // RtPathEvaluator handles all paths uniformly — including :: association meta paths.
+        // Association meta field filters (::) are extracted from queryOptions.FieldFilters,
+        // tokenized into NavigationPairs with AssociationCountFilter, and removed from the filter list.
+        var fieldFilters = queryOptions.FieldFilters ?? new List<FieldFilter>();
+        var navigationPairs = RtPathEvaluator.TokenizeAndGetNavigationPairsByRtCkId(ckCacheService, tenantId,
+            rtQueryDto.AssociatedCkTypeId, rtQueryDto.Columns.Select(column => column.AttributePath), fieldFilters);
+
+        // For N:M column-only navigation pairs (no field filter, default totalCount >= 0)
+        // and for value navigation across N-multiplicity associations,
+        // use Include mode so entities without associations are not filtered out —
+        // a Space without the selected sensor must still appear with a null cell.
+        if (navigationPairs.Any(np =>
+                np.AssociationCountFilter is { Operator: FieldFilterOperator.GreaterEqualThan, ComparisonValue: 0 } ||
+                QueryColumnPathResolver.IsFirstMatchValueNavigation(np, ckCacheService, tenantId)))
+        {
+            queryOptions.UseNavigationFilterMode(NavigationFilterMode.Include);
+        }
+
+        return navigationPairs;
     }
 
     /// <summary>
@@ -222,24 +268,8 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
                 .Concat(queryUserContext.GroupByColumns?.Select(c => c.Path) ?? []),
                 ckCacheService.GetRtCkType(tenantRepository.TenantId, rtQueryDto.AssociatedCkTypeId));
 
-            // RtPathEvaluator handles all paths uniformly — including :: association meta paths.
-            // Association meta field filters (::) are extracted from queryOptions.FieldFilters,
-            // tokenized into NavigationPairs with AssociationCountFilter, and removed from the filter list.
-            var fieldFilters = queryOptions.FieldFilters ?? new List<FieldFilter>();
-            var roleIdDirectionPairs = RtPathEvaluator.TokenizeAndGetNavigationPairsByRtCkId(ckCacheService,
-                tenantRepository.TenantId, rtQueryDto.AssociatedCkTypeId,
-                columnPaths, fieldFilters);
-
-            // For N:M column-only navigation pairs (no field filter, default totalCount >= 0)
-            // and for value navigation across N-multiplicity associations (AB#4323),
-            // use Include mode so entities without associations are not filtered out —
-            // a Space without the selected sensor must still appear with a null cell.
-            if (roleIdDirectionPairs.Any(np =>
-                    np.AssociationCountFilter is { Operator: FieldFilterOperator.GreaterEqualThan, ComparisonValue: 0 } ||
-                    QueryColumnPathResolver.IsFirstMatchValueNavigation(np, ckCacheService, tenantRepository.TenantId)))
-            {
-                queryOptions.UseNavigationFilterMode(NavigationFilterMode.Include);
-            }
+            var roleIdDirectionPairs = ApplyNavigation(ckCacheService, tenantRepository.TenantId, rtQueryDto,
+                queryOptions);
 
             var countOnly = await TryCountRowsAsync(context, tenantRepository, sessionAccessor.Session,
                 rtQueryDto.AssociatedCkTypeId, queryOptions, roleIdDirectionPairs, isAggregationQuery);

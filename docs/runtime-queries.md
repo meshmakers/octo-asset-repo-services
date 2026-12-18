@@ -174,3 +174,14 @@ with fiscal-year periods and must be omitted for one without; a wrong combinatio
   `NumberRangeTestInvoice` of the test model, number from `NumberRangeTestInvoiceNumber`, index on `Number`, behind the
   read policy of the fixture): a reader gets a clean report and then the duplicate with both documents; a caller without
   the read grant gets every number as missing and no document; an unknown range answers null.
+
+## Entity set of a stored query
+
+`rows` and `aggregations` of a stored query (`runtimeQuery(rtId)`) use the same set of entities: the stored
+field filters, the stored `navigationFilterMode` and the include mode of columns over N associations apply to both
+(`RtQueryDtoType.ApplyNavigation`). A run-time `fieldFilter` of `rows` is combined with the stored filters and applies to
+that `rows` field only; `aggregations` takes no filter argument.
+
+A filter without a match yields count and sum 0 and `null` for minimum, maximum and average, with and without `first`.
+
+Stored text search, attribute search and association (`::`) filters are evaluated by neither field.

@@ -155,7 +155,8 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
                     resultSet.TotalCount)
                 : ConnectionUtils.ToNestedOctoConnection(
                     resultSet.Items.Select(RtEntityDtoType.CreateRtEntityDto), ctx,
-                    offset.GetValueOrDefault(0), (int)resultSet.TotalCount));
+                    offset.GetValueOrDefault(0), (int)resultSet.TotalCount,
+                    resultSet.AggregationResult, resultSet.FieldAggregationResult));
         }
         else
         {
@@ -180,7 +181,8 @@ public sealed class RtEntityGenericAssociationType : ObjectGraphType<RtEntityGen
                     resultSet.TotalCount)
                 : ConnectionUtils.ToNestedOctoConnection(
                     resultSet.Items.Select(RtEntityDtoType.CreateRtEntityDto), ctx,
-                    offset.GetValueOrDefault(0), (int)resultSet.TotalCount));
+                    offset.GetValueOrDefault(0), (int)resultSet.TotalCount,
+                    resultSet.AggregationResult, resultSet.FieldAggregationResult));
         }
     }
 }
