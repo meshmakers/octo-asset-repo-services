@@ -169,6 +169,16 @@ N:M associations are exposed as query columns with `::totalCount` (INT64) and `:
   (`AccessErrors_RedactTheWholeSelectorValue_*`, all three factory methods), `StoredQueryHiddenAttributeTests.SelectorValueWithBrackets_*`,
   `StoredQueryHiddenAttributeTests.SelectorValueWithOpenQuoteAtLastBracket_*`.
 - All GraphQL types must be thread-safe (they're cached and reused)
+- **Query options are never shared between fields.** `RtEntityQueryOptions` is mutable: the builder calls
+  (`FieldFilter`, `AggregateResult`, `SelectAttributes`, `UseNavigationFilterMode`) and `RtPathEvaluator` (which takes
+  association meta filters out of `FieldFilters`) change it in place. A parent resolver that hands options to its
+  child fields (`RtTransientQuery` → `RtTransientQueryDtoType`, `RuntimeModelQuery` → `RtQueryDtoType`) therefore keeps
+  a factory in its `QueryUserContext` - the transient query's arguments read once with
+  `ReadQueryOptionsArguments()` (`QueryOptionsArguments.ApplyTo`), the persisted query's definition - and every field
+  (`rows`, `aggregations`, each alias) calls `CreateQueryOptions()` for its own object. One shared object let the
+  first field's aggregation specs reach the `rows` read (which then projected the aggregated attributes) and an aliased
+  `rows(fieldFilter: …)` filter its siblings. Tests: `AttributeSelectionGraphQlTests.SiblingFields` (profiler: each
+  field reads like that field alone, in both field orders).
 - Use resource strings from `AssetRepositoryServices.Resources` for descriptions
 
 ## When Working with Tenant Context

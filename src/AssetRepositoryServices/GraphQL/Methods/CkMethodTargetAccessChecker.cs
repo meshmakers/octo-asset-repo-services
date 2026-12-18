@@ -45,11 +45,30 @@ internal static class CkMethodTargetAccessChecker
             return Map(verdict);
         };
 
-    /// <summary>The check of a static method: only the declaring type is judged.</summary>
+    /// <summary>
+    ///     The check of a static method: only the declaring type is judged. A read method also asks the caller's read
+    ///     filter (AB#11227): the engine's type check judges the data policies only, so without it the default reader
+    ///     rule would not apply - a type the filter hides from the caller in full (Enforce, no role of its reader set) is
+    ///     not visible, as on the queries.
+    /// </summary>
     public static CkMethodTargetAccessCheck ForStatic(ITenantRepository repository, RtSecurityContext caller,
-        IRtDataPermissionEvaluator evaluator, RtCkId<CkTypeId> ckTypeId) =>
-        async (dataAccess, cancellationToken) => Map(await evaluator.EvaluateTypeAsync(repository, caller, ckTypeId,
-            ActionOf(dataAccess), publishAudit: true, cancellationToken).ConfigureAwait(false));
+        IRtDataPermissionEvaluator evaluator, IDataSecurityFilterFactory? readFilterFactory,
+        RtCkId<CkTypeId> ckTypeId) =>
+        async (dataAccess, cancellationToken) =>
+        {
+            var action = ActionOf(dataAccess);
+            if (action == RtDataAction.Read && !caller.IsSystem && readFilterFactory != null)
+            {
+                var filter = await readFilterFactory.CreateAsync(repository, caller).ConfigureAwait(false);
+                if (filter is { HasEnforcement: true } && filter.IsAlwaysDenied(ckTypeId.SemanticVersionedFullName))
+                {
+                    return CkMethodTargetAccess.NotVisible;
+                }
+            }
+
+            return Map(await evaluator.EvaluateTypeAsync(repository, caller, ckTypeId, action, publishAudit: true,
+                cancellationToken).ConfigureAwait(false));
+        };
 
     internal static RtDataAction ActionOf(CkMethodDataAccessDto dataAccess) =>
         dataAccess == CkMethodDataAccessDto.Read ? RtDataAction.Read : RtDataAction.Write;

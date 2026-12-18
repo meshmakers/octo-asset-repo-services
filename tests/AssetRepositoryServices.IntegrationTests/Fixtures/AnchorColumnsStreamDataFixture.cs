@@ -16,9 +16,8 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtu
 ///     AB#7812: fixture of the anchor-column tests. Raw, time-range and rollup archives of the type
 ///     <c>MeteringPoint</c> whose rows point at real metering-point entities (the anchors), plus an archive of the base
 ///     type <c>Asset</c> whose rows point at a metering point and at an operating facility. A data policy protects the
-///     facility (Read for <see cref="FacilityReaderRole" /> only), which is how a caller can lose an anchor while the
-///     stream-data type gate of the archive's own type still passes (the gate looks at the archive's type, not at the
-///     type of each anchor).
+///     facility (Read for <see cref="FacilityReaderRole" /> only). The stream-data guard judges the archive's type and
+///     every type derived from it, so a caller without that role is refused the whole <c>Asset</c> archive.
 /// </summary>
 // ReSharper disable once ClassNeverInstantiated.Global
 public class AnchorColumnsStreamDataFixture : StreamDataFixture

@@ -132,14 +132,18 @@ time order. The field is absent when the tenant's System model has no `DocumentA
   caller's data policies on the audit entry type do not decide.
 - **Who sees it**: before anything is returned the resolver asks the engine's data-permission check
   (`IRtDataPermissionEvaluator.EvaluateAsync(document, Read)`, the rules of the generic queries) for the document the
-  entries name (`DocumentCkTypeId`). Only `Allowed` returns the entries. `NotVisible` - also a document that does not
-  exist - and an entry without a document type answer the same empty list as a document without entries, so the answer
-  tells nothing about a document the caller may not read.
+  entries name (`DocumentCkTypeId`), then reads the document with the caller's own request session: the point read
+  applies the caller's read filter, so the default reader rule (AB#10501, which the evaluator does not judge) hides the
+  trail of a document the caller cannot read (AB#11227). Only `Allowed` and a document the caller reads return the
+  entries. `NotVisible` - also a document that does not exist or that the read filter hides - and an entry without a
+  document type answer the same empty list as a document without entries, so the answer tells nothing about a document
+  the caller may not read.
 - **Writes**: none. The engine creates the entries itself and refuses every insert, update and delete of one through
   the API (message 173).
 - **Tests**: integration `GraphQL/DocumentAuditTrailQueryTests` (fixture `MethodDataPermissionGraphQlTestFixture`: the
   document is an `AccessTestAccount` behind a read policy; a reader gets every entry in time order, a caller without the
-  read grant gets exactly the answer of a missing document).
+  read grant gets exactly the answer of a missing document); `Security/DefaultReadRuleGraphQlTests` (the default
+  reader rule in Enforce: a role-less client and an unrelated role get an empty list, a reader the entry).
 
 ## Gap report of a number range: `runtime.numberRangeGapReport`
 

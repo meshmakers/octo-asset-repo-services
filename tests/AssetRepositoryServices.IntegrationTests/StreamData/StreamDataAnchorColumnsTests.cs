@@ -143,26 +143,43 @@ public class StreamDataAnchorColumnsTests(AnchorColumnsStreamDataFixture fixture
     // ─── AC 4: permissions ───────────────────────────────────────────────────
 
     [Fact]
-    public async Task CallerWithoutReadRightsOnAnAnchor_GetsNullCellsAndNothingElse()
+    public async Task CallerWithoutReadRightsOnADerivedAnchorType_IsRefusedAndSeesNothing()
+    {
+        // The read gate (AB#11227) judges the archive's type and every type derived from it: the facility's stream rows
+        // cannot be filtered per row, so a caller the facility's data policy denies is refused the whole base-type archive
+        // instead of getting the facility's rows with null anchor cells (the AB#7812 behaviour before the read gate).
+        fixture.OutputHelper = output;
+
+        var result = await fixture.ExecuteGraphQlAsync($$"""
+            { streamData { transientStreamDataQuery { simple(
+                archiveRtId: "{{fixture.AssetArchive}}", columnPaths: ["name", "anchor.name", "anchor.description"]) { items {
+                rows(first: 50) { items { cells(first: 20) { items { attributePath value } } } }
+            } } } } }
+            """, user: AnchorColumnsStreamDataFixture.Plain);
+        var json = fixture.SerializeGraphQl(result);
+        output.WriteLine(json);
+
+        result.Errors.Should().NotBeNullOrEmpty(json);
+        result.Errors!.Select(e => e.Message + " " + e.InnerException?.Message).Should().Contain(
+            m => m.Contains($"missing read permission on '{AnchorColumnsStreamDataFixture.FacilityType}")
+                 && m.Contains("for stream data"), json);
+        json.Should().NotContain("row of the facility").And.NotContain("row of the metering point")
+            .And.NotContain("Secret facility").And.NotContain("protected by a data policy");
+    }
+
+    [Fact]
+    public async Task CallerWithReadRightsOnEveryAnchorType_GetsTheAnchorCellsAndNullForAMissingAnchor()
     {
         fixture.OutputHelper = output;
 
-        var plain = await RunTransientRawJsonAsync(fixture.AssetArchive, """["name", "anchor.name", "anchor.description"]""",
-            AnchorColumnsStreamDataFixture.Plain);
-        var plainRows = ReadRows(JObject.Parse(plain), "data.streamData.transientStreamDataQuery.simple.items[0].rows.items");
-
-        plainRows.Should().HaveCount(3, "the stream-data values follow the existing rules: the caller may read the type");
-        var byRow = plainRows.ToDictionary(r => r["name"]!.Value<string>()!);
-        byRow["row of the metering point"]["anchor.name"]!.Value<string>().Should().Be("Metering point 1");
-        byRow["row of the facility"]["anchor.name"]!.Type.Should().Be(JTokenType.Null);
-        byRow["row of the facility"]["anchor.description"]!.Type.Should().Be(JTokenType.Null);
-        byRow["row without an anchor"]["anchor.name"]!.Type.Should().Be(JTokenType.Null);
-        plain.Should().NotContain("Secret facility").And.NotContain("protected by a data policy");
-
-        var reader = await RunTransientAsync(fixture.AssetArchive, """["name", "anchor.name"]""",
+        var rows = await RunTransientAsync(fixture.AssetArchive, """["name", "anchor.name"]""",
             AnchorColumnsStreamDataFixture.FacilityReader);
-        reader.ToDictionary(r => r["name"]!.Value<string>()!)["row of the facility"]["anchor.name"]!.Value<string>()
-            .Should().Be("Secret facility");
+
+        rows.Should().HaveCount(3);
+        var byRow = rows.ToDictionary(r => r["name"]!.Value<string>()!);
+        byRow["row of the metering point"]["anchor.name"]!.Value<string>().Should().Be("Metering point 1");
+        byRow["row of the facility"]["anchor.name"]!.Value<string>().Should().Be("Secret facility");
+        byRow["row without an anchor"]["anchor.name"]!.Type.Should().Be(JTokenType.Null);
     }
 
     // ─── AC 5: unknown path ──────────────────────────────────────────────────

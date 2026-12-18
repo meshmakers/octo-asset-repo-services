@@ -69,7 +69,10 @@ internal static class StoredQueryWriteGuard
             RtEntity? stored = null;
             if (updateInfo.ModOption == EntityModOptions.Update && updateInfo.RtId is { } rtId)
             {
-                stored = await repository.GetRtEntityByRtIdAsync(session, new RtEntityId(updateInfo.CkTypeId, rtId));
+                // AB#11227: the raw read - the check judges the paths the stored query keeps, whatever the caller's
+                // read filter hides (GetRtEntityByRtIdAsync applies it).
+                var rawReads = await repository.GetRawRtEntitiesByRtIdAsync(session, updateInfo.CkTypeId, [rtId]);
+                stored = rawReads.Count > 0 ? rawReads[0] : null;
             }
 
             object? Effective(string attribute) =>

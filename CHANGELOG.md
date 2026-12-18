@@ -6,6 +6,42 @@
   gate's 404 (caller of that tenant) / 403 (other caller) instead of 200 with the id of a job that then fails. They and
   `ImportRt` check the tenant registry before they cache a file or enqueue a job; existing tenants are unaffected
   (`docs/api-controllers.md`).
+
+- AB#11227 Fix (breaking with the default reader rule in Enforce): the GraphQL read surfaces outside the query filter
+  honour the engine's default reader rule (AB#10501). `DataPermissionStreamGuard` judges the caller with the read filter
+  the queries use: a `…Events` subscription or a stream-data read of a type the caller cannot fully read (no role of
+  the type's reader set, or a type derived from it denied) is refused with `FORBIDDEN`; before, the guard judged only
+  the data-policy table and let every caller through on a tenant without policies. The subscription also passes the
+  caller's session to the repository (`WatchRtEntitiesAsync(IOctoSession, …)`), which judges it once more.
+  `FileSystemBaselineDataPermissionResolver` passes the engine's `DefaultReadPolicy` through. GraphQL queries (typed and
+  generic) carry the rule through the engine filter; tests with a role-less client, an unrelated role and a reader role
+  for each path. Needs octo-construction-kit-engine-mongodb with AB#11227.
+  Three more read paths judged only the data-policy table and now follow the caller's read filter too:
+  `runtime.documentAuditTrail` reads the document with the caller's own session (a document the caller cannot read
+  answers an empty list); the `LargeBinaries` download answers 404 when the filter hides the owning entity's type; a
+  static `Read` method of a type the filter hides from the caller in full is `NotVisible`. Since the point read by id
+  applies the caller's read filter (engine-mongodb AB#11227), the update checks read the stored entity raw: record-member
+  preservation of an entity update and of a query-row update, and the stored-query write guard, so a caller who may
+  write but not read an entity keeps its stored Hidden and ReadOnly members.
+
+- AB#8917 New: aggregations at the GraphQL API are bounded (Feature AB#10603). Two new keys of the `RuntimeQueryGuard`
+  section: `MaxAggregationEntityCount` (default 10000; `OCTO_RUNTIMEQUERYGUARD__MAXAGGREGATIONENTITYCOUNT`) bounds the
+  entities one aggregation loads, `MaxGroups` (default 1000; `OCTO_RUNTIMEQUERYGUARD__MAXGROUPS`) the groups of a
+  grouping. They apply to the rows of stored and transient (grouping) aggregation queries and to `aggregation` /
+  `fieldAggregations` of entity and association connections, for every resolver, data loader and nested connection of
+  a request (the engine bound of engine-mongodb AB#8917, set per request by the document executor). Mode `Warn`
+  (default): the query runs unchanged, a warning and the metric `octo.asset.runtime_query.aggregation_above_limit`
+  record it. Mode `Enforce`: refused with the new GraphQL code `ASSET1009` (`parameters`: `ckTypeId`, `limitKind`,
+  `limit`, `setting`; the entity load stops after limit + 1 documents). Mode `Off`: unchanged. Results below the limits
+  are unchanged. Needs octo-construction-kit-engine-mongodb with AB#8917.
+
+- AB#11212 Fix: the fields of a transient or persisted query (`rows`, `aggregations` and every alias of them) each read
+  with their own query options. They shared one mutable `RtEntityQueryOptions`, so the field that resolved first left
+  its aggregation specs, attribute selection, navigation filter mode or field filters in the next field's read: `rows`
+  next to an `aggregations` of a large attribute read that attribute for every row, and an aliased persisted `rows`
+  inherited its sibling's `fieldFilter`. The parent now keeps the query's arguments
+  (`ResolveConnectionContextExtensions.ReadQueryOptionsArguments`) or definition, and every field builds its own options
+  from them. Same results and the same number of reads for a request without siblings; no schema change.
 - AB#11139 Fix: a GraphQL request on a tenant that is deleted after its user context was built and before its schema was
   built (no cached schema) answers with the tenant gate's contract - 404 for a caller of that tenant, 403 for any other
   caller - instead of an unhandled 500. `TenantDocumentExecutor` throws the tenant-not-found that `SchemaCreationFailed`

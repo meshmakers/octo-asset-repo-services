@@ -123,6 +123,17 @@ internal static class Statics
     public const string GraphQlRuntimeQueryTimeout = "ASSET1008";
 
     /// <summary>
+    ///     A runtime-entity aggregation (<c>aggregation</c>/<c>aggregations</c> or a grouping
+    ///     <c>fieldAggregations</c>/<c>groupBy</c>, also the rows of a stored or transient aggregation query) matched more
+    ///     entities than <c>RuntimeQueryGuard:MaxAggregationEntityCount</c> or yields more groups than
+    ///     <c>RuntimeQueryGuard:MaxGroups</c>, refused in <c>RuntimeQueryGuard:Mode=Enforce</c>. Extensions: <c>code</c>,
+    ///     <c>errorId</c> and <c>parameters</c> (<c>ckTypeId</c>, <c>limitKind</c> (<c>Entities</c>|<c>Groups</c>),
+    ///     <c>limit</c>, <c>setting</c>). Not <see cref="GraphQlUnboundedQueryRefused" />: paging does not help, the
+    ///     filter or the grouping must be narrowed.
+    /// </summary>
+    public const string GraphQlAggregationLimitExceeded = "ASSET1009";
+
+    /// <summary>
     ///     AB#5528 (concept §4.4): a Secret attribute was used for something other than an IS_NULL / IS_NOT_NULL
     ///     filter (other filter operators, sort, attribute search, aggregation, group-by, query columns).
     /// </summary>
