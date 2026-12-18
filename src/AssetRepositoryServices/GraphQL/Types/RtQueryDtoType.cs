@@ -156,7 +156,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             rtQueryDto.AssociatedCkTypeId, rtQueryDto.Columns.Select(column => column.AttributePath), fieldFilters);
 
         // For N:M column-only navigation pairs (no field filter, default totalCount >= 0)
-        // and for value navigation across N-multiplicity associations (AB#4323),
+        // and for value navigation across N-multiplicity associations,
         // use Include mode so entities without associations are not filtered out —
         // a Space without the selected sensor must still appear with a null cell.
         if (navigationPairs.Any(np =>

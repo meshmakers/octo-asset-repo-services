@@ -7,8 +7,10 @@
   `navigationFilterMode` and aggregated - and loaded - every entity of the CK type. **Visible effect:** for a stored
   query with field filters, counts, sums, minimum, maximum, average and groups of `aggregations` now cover the filtered
   entities only; a query with a column over an N association also counts the entities without an association, as
-  `rows` shows them. Stored queries without filters, the `rows` of every stored query, and the MeshBoard, Studio, Office,
-  MCP, report and pipeline readers (none selects this field) are unchanged. A stored filter on a Secret attribute is
+  `rows` shows them; the stored `navigationFilterMode` applies to navigation columns; and `aggregations(first: n)` covers
+  the first n entities in the stored sort order. Unchanged are the `aggregations` of a stored query without filters,
+  navigation columns and a sorted page, the `rows` of every stored query, and the MeshBoard, Studio, Office, MCP, report
+  and pipeline readers (none selects this field). A stored filter on a Secret attribute is
   refused for `aggregations` as it is for `rows`. A filter without a match yields count and sum 0 and `null` for
   minimum, maximum and average, also in the `rows` of an aggregation query, which failed before. No schema change. Needs
   octo-construction-kit-engine with AB#11250. Known gap of `rows` and therefore of `aggregations`:
