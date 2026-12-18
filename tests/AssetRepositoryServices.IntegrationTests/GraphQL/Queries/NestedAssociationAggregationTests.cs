@@ -7,7 +7,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#11257: <c>aggregation</c> and <c>fieldAggregations</c> of a nested association connection return the value of
+///     <c>aggregation</c> and <c>fieldAggregations</c> of a nested association connection return the value of
 ///     each parent's page on the typed navigations. The generic connections
 ///     (<c>associations(...)</c>, <c>targets(...)</c>) have neither field in the schema. The bounds are covered by
 ///     <see cref="RuntimeAggregationBoundGraphQlTests" />.

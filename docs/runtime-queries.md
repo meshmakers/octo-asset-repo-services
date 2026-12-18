@@ -177,9 +177,11 @@ with fiscal-year periods and must be omitted for one without; a wrong combinatio
 
 ## Entity set of a stored query
 
-`rows` and `aggregations` of a stored query (`runtimeQuery(rtId)`) use the same set of entities (AB#11250): the stored
+`rows` and `aggregations` of a stored query (`runtimeQuery(rtId)`) use the same set of entities: the stored
 field filters, the stored `navigationFilterMode` and the include mode of columns over N associations apply to both
 (`RtQueryDtoType.ApplyNavigation`). A run-time `fieldFilter` of `rows` is combined with the stored filters and applies to
 that `rows` field only; `aggregations` takes no filter argument.
 
-Known gap: stored text search, attribute search and association (`::`) filters are evaluated by neither field (AB#11299).
+A filter without a match yields count and sum 0 and `null` for minimum, maximum and average, with and without `first`.
+
+Stored text search, attribute search and association (`::`) filters are evaluated by neither field.

@@ -247,7 +247,7 @@ runtime-entity aggregation of a GraphQL request:
   persisted or transient aggregation / grouping aggregation query, and `aggregation` / `fieldAggregations` of an entity
   connection, top-level and nested (per parent). Known gap: the generic nested connections
   (`associations(...)`, `associations { targets(...) }`) compute an aggregation under the bound but have no field in the
-  schema that returns it (AB#11307); for `direction: ANY` the engine drops it when it merges both directions (AB#11301).
+  schema that returns it; for `direction: ANY` the engine drops it when it merges both directions.
 - `MaxGroups`: the most groups one grouping aggregation may yield - `fieldAggregations` (`groupBy`) of an entity
   connection and the rows of a grouping aggregation query. On the rows of a grouping aggregation query (persisted and
   transient) `first`/`after` page the groups and `totalCount` is the number of groups. On an entity connection

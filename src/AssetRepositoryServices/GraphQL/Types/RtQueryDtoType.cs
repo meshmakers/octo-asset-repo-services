@@ -15,6 +15,8 @@ using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
 using ZstdSharp.Unsafe;
 using GraphQL.Types.Relay.DataObjects;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
@@ -88,7 +90,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             var tenantRepository = graphQlUserContext.TenantContext.GetTenantRepository();
 
             var offset = context.GetOffset();
-            // AB#11250: the aggregation covers the entities the stored query selects, as its rows do.
+            // The aggregation covers the entities the stored query selects, as its rows do.
             var queryOptions = context.GetQueryOptions(queryUserContext.CreateQueryOptions());
             SecretQueryGuard.EnsureQueryable(ckCacheService, tenantRepository.TenantId,
                 rtQueryDto.AssociatedCkTypeId, queryOptions);
@@ -100,7 +102,18 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
                 rtQueryDto.AssociatedCkTypeId, queryOptions, roleIdDirectionPairs, offset,
                 context.First);
 
-            if (resultSet.AggregationResult == null)
+            var aggregationResult = resultSet.AggregationResult;
+            var fieldAggregationResult = resultSet.FieldAggregationResult;
+            if (aggregationResult == null && !resultSet.Items.Any())
+            {
+                // A paged read over a navigation filter answers an empty page without an aggregation.
+                var emptySet = new RtStatisticFunctions<RtEntity>(ckCacheService, tenantRepository.TenantId,
+                    queryOptions.ResultAggregation, queryOptions.FieldAggregation);
+                aggregationResult = emptySet.CalculateResultAggregation([]);
+                fieldAggregationResult = emptySet.CalculateFieldAggregation([]);
+            }
+
+            if (aggregationResult == null)
             {
                 throw AssetRepositoryException.AggregationResultNull();
             }
@@ -109,16 +122,16 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
             return ConnectionUtils.ToOctoConnection([
                     new QueryAggregationResult(
                         resultSet.TotalCount,
-                        resultSet.AggregationResult.CountStatistics,
-                        resultSet.AggregationResult.MinStatistics,
-                        resultSet.AggregationResult.MaxStatistics,
-                        resultSet.AggregationResult.AvgStatistics,
-                        resultSet.AggregationResult.SumStatistics,
-                        resultSet.FieldAggregationResult)
+                        aggregationResult.CountStatistics,
+                        aggregationResult.MinStatistics,
+                        aggregationResult.MaxStatistics,
+                        aggregationResult.AvgStatistics,
+                        aggregationResult.SumStatistics,
+                        fieldAggregationResult)
                 ]
                 , context,
-                0, 1, resultSet.AggregationResult,
-                resultSet.FieldAggregationResult);
+                0, 1, aggregationResult,
+                fieldAggregationResult);
         }
         catch (Exception e)
         {
@@ -129,7 +142,7 @@ internal sealed class RtQueryDtoType : ObjectGraphType<RtQueryDto>
     /// <summary>
     ///     The navigation pairs of a stored query's columns and field filters, with the navigation filter mode they need
     ///     set on <paramref name="queryOptions" />. Shared by <c>rows</c> and <c>aggregations</c>, so both select the same
-    ///     entities (AB#11250). Association meta filters (<c>::</c>) are taken out of the field filters and become the
+    ///     entities. Association meta filters (<c>::</c>) are taken out of the field filters and become the
     ///     count filter of their pair.
     /// </summary>
     private static List<NavigationPair> ApplyNavigation(ICkCacheService ckCacheService, string tenantId,

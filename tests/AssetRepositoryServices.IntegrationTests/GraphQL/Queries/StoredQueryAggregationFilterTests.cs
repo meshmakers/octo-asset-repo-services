@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Collections;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.Fixtures;
 using MongoDB.Bson;
@@ -10,7 +11,7 @@ using Xunit;
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.IntegrationTests.GraphQL.Queries;
 
 /// <summary>
-///     AB#11250: the <c>aggregations</c> field of a stored query (<c>runtimeQuery(rtId) { items { aggregations } }</c>)
+///     The <c>aggregations</c> field of a stored query (<c>runtimeQuery(rtId) { items { aggregations } }</c>)
 ///     covers exactly the entities the stored query selects - the same set as its <c>rows</c> - and loads only those.
 /// </summary>
 /// <remarks>
@@ -23,6 +24,7 @@ public sealed class StoredQueryAggregationFilterTests
 {
     private const string MeteringPoint = "AssetRepositoryIntegrationTest/MeteringPoint";
     private const string Vehicle = "AssetRepositoryIntegrationTest/Vehicle";
+    private const string ColumnTypeProbe = "AssetRepositoryIntegrationTest/ColumnTypeProbe";
     private const string FacilityName = "parent.assetRepositoryIntegrationTestOperatingFacility->name";
     private const string Readings = "children.assetRepositoryIntegrationTestVehicleReading";
     private const string MeteringPointCollection = "RtEntity_AssetRepositoryIntegrationTestAsset";
@@ -61,6 +63,69 @@ public sealed class StoredQueryAggregationFilterTests
 
         item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(expectedCount, "the rows are the reference");
         AssertCountAndSum(item, expectedCount, expectedSum);
+    }
+
+    [Theory]
+    [InlineData("ANY_EQ", "red", 2)]
+    [InlineData("ANY_LIKE", "re*", 3)]
+    public async Task SimpleQuery_ArrayOperators_SelectTheSameEntitiesAsTheRows(string op, string value,
+        int expectedCount)
+    {
+        var rtIds = new List<string>();
+        try
+        {
+            foreach (var tags in new[] { """["red", "blue"]""", """["red"]""", """["rest"]""", """["blue"]""" })
+            {
+                rtIds.Add(await CreateEntityAsync("assetRepositoryIntegrationTestColumnTypeProbes",
+                    $"probeStringArray: {tags}"));
+            }
+
+            await using var query = await CreateAsync("SimpleRtQuery", ColumnTypeProbe, """["probeString"]""",
+                Filter("probeStringArray", op, value));
+
+            var item = await RunAsync(query, """
+                rows { totalCount }
+                aggregations(aggregations: { countAttributePaths: ["probeStringArray"] }) { items { count } }
+                """);
+
+            item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(expectedCount);
+            item.SelectToken("aggregations.items[0].count")!.Value<int>().Should().Be(expectedCount);
+        }
+        finally
+        {
+            foreach (var rtId in rtIds)
+            {
+                await DeleteAsync(rtId, ColumnTypeProbe);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("rows { totalCount }")]
+    [InlineData(VehicleCount)]
+    public async Task MatchOperator_TakesNoStoredValue_AndIsRefusedByBothFields(string field)
+    {
+        // MATCH needs a sub-filter; a stored filter holds a text, so neither field may ignore it and return everything.
+        await using var query = await CreateAsync("SimpleRtQuery", ColumnTypeProbe, """["probeString"]""",
+            Filter("probeStringArray", "MATCH", "red"));
+
+        var result = await ExecuteAsync(query, field.Replace("\"name\"", "\"probeString\""));
+
+        result.Errors.Should().NotBeNullOrEmpty(_fixture.SerializeGraphQl(result));
+    }
+
+    [Theory]
+    [InlineData("rows { totalCount }")]
+    [InlineData(VehicleCount)]
+    public async Task StoredFilterOnASecret_IsRefusedByBothFields(string field)
+    {
+        await using var query = await CreateAsync("SimpleRtQuery", "AssetRepositoryIntegrationTest/ServiceCredential",
+            """["name"]""", Filter("apiKey", "EQUALS", "guess"));
+
+        var result = await ExecuteAsync(query, field);
+
+        result.Errors.Should().ContainSingle(_fixture.SerializeGraphQl(result))
+            .Which.Code.Should().Be("SecretAttributeNotQueryable");
     }
 
     [Fact]
@@ -145,6 +210,29 @@ public sealed class StoredQueryAggregationFilterTests
 
         item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(1);
         item.SelectToken("aggregations.items[0].count")!.Value<int>().Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("first: 10, ")]
+    public async Task NavigationFilterWithoutAMatch_CountsZero_AlsoWhenPaged(string paging)
+    {
+        await using var query = await CreateAsync("SimpleRtQuery", Vehicle, """["name"]""",
+            Filter(FacilityName, "EQUALS", "No such facility"));
+
+        var item = await RunAsync(query, $$"""
+            rows({{paging}}after: null) { totalCount }
+            aggregations({{paging}}aggregations: { countAttributePaths: ["year"],
+                sumAttributePaths: ["year"], minValueAttributePaths: ["year"],
+                groupBy: { groupByAttributePaths: ["name"] } }) {
+              items { count countStatistics { value } sumStatistics { value } minStatistics { value }
+                groupBy { count } } }
+            """);
+
+        item.SelectToken("rows.totalCount")!.Value<int>().Should().Be(0);
+        AssertCountAndSum(item, 0, 0);
+        item.SelectToken("aggregations.items[0].minStatistics[0].value")!.Type.Should().Be(JTokenType.Null);
+        item.SelectToken("aggregations.items[0].groupBy")!.Should().BeEmpty();
     }
 
     [Theory]
@@ -261,7 +349,7 @@ public sealed class StoredQueryAggregationFilterTests
         string extra = "")
     {
         var rtId = await CreateEntityAsync($"system{queryType}s", $"""
-            name: "AB11250-{Guid.NewGuid():N}", queryCkTypeId: "{ckTypeId}", columns: {columns},
+            name: "StoredAggregation-{Guid.NewGuid():N}", queryCkTypeId: "{ckTypeId}", columns: {columns},
             fieldFilter: [{filters}] {extra}
             """);
         return new StoredQuery(rtId, () => DeleteAsync(rtId, $"System/{queryType}"));
@@ -285,10 +373,12 @@ public sealed class StoredQueryAggregationFilterTests
         result.Errors.Should().BeNullOrEmpty();
     }
 
+    private Task<ExecutionResult> ExecuteAsync(StoredQuery query, string fields) => _fixture.ExecuteGraphQlAsync(
+        $$"""{ runtime { runtimeQuery(rtId: "{{query.RtId}}") { items { {{fields}} } } } }""");
+
     private async Task<JToken> RunAsync(StoredQuery query, string fields)
     {
-        var result = await _fixture.ExecuteGraphQlAsync(
-            $$"""{ runtime { runtimeQuery(rtId: "{{query.RtId}}") { items { {{fields}} } } } }""");
+        var result = await ExecuteAsync(query, fields);
         var json = _fixture.SerializeGraphQl(result);
         _output.WriteLine(json);
         result.Errors.Should().BeNullOrEmpty(json);
