@@ -27,6 +27,12 @@ as well); a `WorkloadDeployment`-only client (the CD client) deploys through the
 | `DeploymentSite` | the site a workload is installed on |
 | `HelmRepositoryConfiguration` | repository URL and credentials the chart is pulled with |
 | `ServiceAccountConfiguration` | client id, secret and issuer projected into an adapter's deploy by the communication controller: an issuer set by an attacker would receive the client secret |
+| `AiConfiguration`, `McpConfiguration` | which account a pipeline uses and where its tokens go |
+
+`AiConfiguration`, `McpConfiguration` and `ServiceAccountConfiguration` are the engine's token-deciding types
+(`RtDefaultWritePolicy.TokenDecidingTypes`): their writer sets are always enforced, whatever `TypeRolesMode`,
+`TypeRolesModeByType` or `CommunicationWriteAuthorization:Mode` say, and a configured writer set for them can only narrow
+`CommunicationManagement`, `TenantManagement`. The other entries follow the mode below.
 
 A create is judged on the type it names; an update, a delete and each end of an association edge on the named type and
 its derived types. A write that names an unguarded sibling of the same collection root (e.g. `MqttConfiguration` with the
@@ -43,12 +49,12 @@ Not judged: system sessions (blueprint seeds and installs, the communication con
 | Key | Environment variable | Values |
 |---|---|---|
 | `DataPermissions:DefaultWriters:TypeRolesMode` (engine, every host) | `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` | `Off`, `AuditOnly` (**default**), `Enforce` |
-| `CommunicationWriteAuthorization:Mode` (asset repository: lower bound only) | `OCTO_COMMUNICATIONWRITEAUTHORIZATION__MODE` | `LogOnly` (default) or unset: no effect; `Enforce` or any other value (fail closed): the four communication entries are enforced in the asset repository |
+| `CommunicationWriteAuthorization:Mode` (asset repository: lower bound only) | `OCTO_COMMUNICATIONWRITEAUTHORIZATION__MODE` | `LogOnly` (default) or unset: no effect (the token-deciding types stay enforced by the engine); `Enforce` or any other value (fail closed): every entry of `RtDefaultWritePolicy.DefaultRolesByType` is enforced in the asset repository |
 
 The second key is the former guard's key, shared with the communication controller's write policy. It stays a **lower
 bound** in the asset repository so that a cluster that armed the former guard keeps the GraphQL writes armed exactly as
-before: it sets `TypeRolesModeByType` of the four communication entries to `Enforce` (not the global `TypeRolesMode`, so
-another `RolesByType` entry an operator stages keeps its own mode; an operator's mode entry for one of the four types, in
+before: it sets `TypeRolesModeByType` of every communication entry of `RtDefaultWritePolicy.DefaultRolesByType` to `Enforce` (not the global `TypeRolesMode`, so
+another `RolesByType` entry an operator stages keeps its own mode; an operator's mode entry for one of these types, in
 any key spelling, gives way) and bounds their writer sets by `CommunicationManagement`, `TenantManagement` the way the
 former guard and the engine rule did together, as an intersection that only narrows: an entry the operator did not
 configure gets both roles; a configured entry keeps only its roles inside that set. So an empty entry stays empty, and
