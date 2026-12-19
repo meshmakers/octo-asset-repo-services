@@ -21,6 +21,30 @@ public class CommunicationWriteAuthorizationTests
 {
     private const string CustomType = "Custom/Ledger";
 
+    // The types that decide which account a pipeline uses and where its tokens go. Named here on purpose, not taken from
+    // the engine: if the engine ever dropped one of them, these tests fail instead of following the loosening.
+    private static readonly (string ModelId, string TypeName)[] TokenDecidingTypes =
+    [
+        ("System.Communication", "AiConfiguration"),
+        ("System.Communication", "McpConfiguration"),
+        ("System.Communication", "ServiceAccountConfiguration")
+    ];
+
+    private static IEnumerable<(string ModelId, string TypeName)> ParseKeys(IEnumerable<string> keys) =>
+        keys.Select(key =>
+        {
+            RtDefaultWritePolicy.TryParseTypeKey(key, out var typeKey).Should().BeTrue(key);
+            return typeKey;
+        });
+
+    private static void TokenDecidingTypesAreEnforced(RtDefaultWritePolicy policy)
+    {
+        foreach (var typeKey in TokenDecidingTypes.Concat(ParseKeys(RtDefaultWritePolicy.TokenDecidingTypes)))
+        {
+            policy.TypeRolesModeOf(typeKey).Should().Be(RtDefaultWriteMode.Enforce, typeKey.ToString());
+        }
+    }
+
     private static RtDefaultWriteOptions Resolve(string? legacyMode, string? typeRolesMode = null,
         Dictionary<string, string?>? extra = null)
     {
@@ -59,6 +83,8 @@ public class CommunicationWriteAuthorizationTests
             RtDefaultWritePolicy.TryParseTypeKey(key, out var typeKey).Should().BeTrue();
             policy.TypeRolesModeOf(typeKey).Should().Be(RtDefaultWriteMode.Enforce, key);
         }
+
+        TokenDecidingTypesAreEnforced(policy);
     }
 
     // The lower bound arms only the communication entries, never another entry an operator configured.
@@ -88,7 +114,8 @@ public class CommunicationWriteAuthorizationTests
             .BeEquivalentTo("CommunicationManagement", "TenantManagement");
         policy.RolesByType[("System.Communication", "HelmRepositoryConfiguration")].Should()
             .BeEquivalentTo("CommunicationManagement", "TenantManagement");
-        policy.RolesByType.Should().HaveCount(5);
+        policy.RolesByType.Should().HaveCount(RtDefaultWritePolicy.DefaultRolesByType.Count + 1,
+            "the operator's entry is merged onto the engine's default entries");
     }
 
     // Before the engine rule the former guard (CommunicationManagement, TenantManagement) and the operator's writer set
@@ -206,7 +233,8 @@ public class CommunicationWriteAuthorizationTests
         }).ToPolicy();
 
         policy.TypeRolesModeOf(("System.Communication", "DeployableWorkload")).Should().Be(RtDefaultWriteMode.Enforce);
-        policy.TypeRolesModeByType.Should().HaveCount(4);
+        policy.TypeRolesModeByType.Keys.Should().BeEquivalentTo(ParseKeys(RtDefaultWritePolicy.DefaultRolesByType.Keys),
+            "the operator's entry in another spelling is replaced, not kept next to the armed one");
     }
 
     [Fact]
@@ -236,8 +264,11 @@ public class CommunicationWriteAuthorizationTests
             [$"DataPermissions:DefaultWriters:RolesByType:{CustomType}:0"] = "LedgerManagement"
         }).ToPolicy();
 
-        policy.RolesByType.Should().HaveCount(5, "the operator's entry is merged onto the four default entries");
-        policy.TypeRolesModeByType.Should().BeEmpty();
+        policy.RolesByType.Should().HaveCount(RtDefaultWritePolicy.DefaultRolesByType.Count + 1,
+            "the operator's entry is merged onto the engine's default entries");
+        policy.TypeRolesModeByType.Keys.Should().BeEquivalentTo(ParseKeys(RtDefaultWritePolicy.TokenDecidingTypes),
+            "without the legacy key only the engine's always-enforced entries carry a mode of their own");
+        TokenDecidingTypesAreEnforced(policy);
     }
 
     [Theory]
@@ -249,7 +280,27 @@ public class CommunicationWriteAuthorizationTests
         var policy = Resolve(legacyMode).ToPolicy();
 
         policy.TypeRolesMode.Should().Be(RtDefaultWriteMode.AuditOnly);
-        policy.TypeRolesModeByType.Should().BeEmpty();
+        policy.TypeRolesModeByType.Keys.Should().BeEquivalentTo(ParseKeys(RtDefaultWritePolicy.TokenDecidingTypes),
+            "the lower bound arms nothing; only the engine's always-enforced entries carry a mode of their own");
+        policy.TypeRolesModeOf(("System.Communication", "DeployableWorkload")).Should()
+            .Be(RtDefaultWriteMode.AuditOnly, "LogOnly or unset leaves the other communication entries as the engine has them");
+        TokenDecidingTypesAreEnforced(policy);
+    }
+
+    [Theory]
+    [InlineData(null, "System.Communication/AiConfiguration")]
+    [InlineData("LogOnly", "System.Communication_McpConfiguration")]
+    [InlineData("Enforce", "System.Communication/ServiceAccountConfiguration")]
+    [InlineData("Enforce", "System.Communication_AiConfiguration")]
+    public void AnOperatorsModeEntry_CannotTurnATokenDecidingTypeOff(string? legacyMode, string key)
+    {
+        var policy = Resolve(legacyMode, "Off", new Dictionary<string, string?>
+        {
+            [$"DataPermissions:DefaultWriters:TypeRolesModeByType:{key}"] = "Off"
+        }).ToPolicy();
+
+        policy.TypeRolesMode.Should().Be(RtDefaultWriteMode.Off);
+        TokenDecidingTypesAreEnforced(policy);
     }
 
     [Fact]
