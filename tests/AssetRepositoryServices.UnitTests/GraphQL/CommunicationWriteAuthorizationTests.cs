@@ -37,11 +37,21 @@ public class CommunicationWriteAuthorizationTests
             return typeKey;
         });
 
+    // The most a token-deciding type may admit; named here for the same reason as the types.
+    private static readonly string[] TokenDecidingWriterRoles = ["CommunicationManagement", "TenantManagement"];
+
+    // For a policy in which the operator configured no writer set for a token-deciding type: each one is enforced and
+    // admits exactly its engine default entry, which is the two roles above.
     private static void TokenDecidingTypesAreEnforced(RtDefaultWritePolicy policy)
     {
         foreach (var typeKey in TokenDecidingTypes.Concat(ParseKeys(RtDefaultWritePolicy.TokenDecidingTypes)))
         {
             policy.TypeRolesModeOf(typeKey).Should().Be(RtDefaultWriteMode.Enforce, typeKey.ToString());
+            policy.RolesByType.Should().ContainKey(typeKey, "a type without an entry is not judged at all")
+                .WhoseValue.Should().BeEquivalentTo(TokenDecidingWriterRoles, typeKey.ToString());
+            policy.RolesByType[typeKey].Should()
+                .BeEquivalentTo(RtDefaultWritePolicy.DefaultRolesByType[$"{typeKey.ModelId}/{typeKey.TypeName}"],
+                    "the engine default entry of the type");
         }
     }
 
@@ -290,6 +300,7 @@ public class CommunicationWriteAuthorizationTests
     [Theory]
     [InlineData(null, "System.Communication/AiConfiguration")]
     [InlineData("LogOnly", "System.Communication_McpConfiguration")]
+    [InlineData(null, "System.Communication_ServiceAccountConfiguration")]
     [InlineData("Enforce", "System.Communication/ServiceAccountConfiguration")]
     [InlineData("Enforce", "System.Communication_AiConfiguration")]
     public void AnOperatorsModeEntry_CannotTurnATokenDecidingTypeOff(string? legacyMode, string key)
@@ -322,5 +333,26 @@ public class CommunicationWriteAuthorizationTests
             new Dictionary<string, string> { ["ckTypeId"] = ckTypeId }));
 
         CommunicationWriteAuthorization.IsCommunicationWriterRefusal(result).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null, "System.Communication/AiConfiguration")]
+    [InlineData("LogOnly", "System.Communication_McpConfiguration")]
+    [InlineData(null, "System.Communication_ServiceAccountConfiguration")]
+    [InlineData("Enforce", "System.Communication/AiConfiguration")]
+    public void AnOperatorsWriterSet_CannotWidenATokenDecidingType(string? legacyMode, string key)
+    {
+        var policy = Resolve(legacyMode, extra: new Dictionary<string, string?>
+        {
+            [$"DataPermissions:DefaultWriters:RolesByType:{key}:0"] = "Development",
+            [$"DataPermissions:DefaultWriters:RolesByType:{key}:1"] = "DataModelManagement",
+            [$"DataPermissions:DefaultWriters:RolesByType:{key}:2"] = "CommunicationManagement"
+        }).ToPolicy();
+
+        RtDefaultWritePolicy.TryParseTypeKey(key, out var typeKey).Should().BeTrue();
+        policy.RolesByType[typeKey].Should().BeEquivalentTo(["CommunicationManagement"],
+            "a configured writer set of a token-deciding type only narrows the two roles");
+        policy.RolesByType[typeKey].Should().BeSubsetOf(TokenDecidingWriterRoles);
+        policy.TypeRolesModeOf(typeKey).Should().Be(RtDefaultWriteMode.Enforce);
     }
 }
