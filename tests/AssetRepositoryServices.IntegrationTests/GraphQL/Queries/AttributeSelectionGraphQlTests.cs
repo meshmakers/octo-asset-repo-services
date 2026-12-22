@@ -488,7 +488,11 @@ public partial class AttributeSelectionGraphQlTests
         item.SelectToken("apiKey.isSet")!.Value<bool>().Should().BeFalse();
     }
 
-    private async Task<Run> RunAsync(string query, bool projected)
+    /// <summary>
+    ///     Executes <paramref name="query" /> with the profiler on. <paramref name="whileRecording" /> runs inside the
+    ///     recording, before the query.
+    /// </summary>
+    private async Task<Run> RunAsync(string query, bool projected, Func<Task>? whileRecording = null)
     {
         await EnsureSeededAsync();
 
@@ -510,6 +514,11 @@ public partial class AttributeSelectionGraphQlTests
         string json;
         try
         {
+            if (whileRecording != null)
+            {
+                await whileRecording();
+            }
+
             var result = await _fixture.ExecuteGraphQlAsync(query);
             json = _fixture.SerializeGraphQl(result);
         }
