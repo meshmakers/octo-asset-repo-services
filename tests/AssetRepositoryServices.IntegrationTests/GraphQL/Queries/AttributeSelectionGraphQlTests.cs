@@ -534,7 +534,18 @@ public partial class AttributeSelectionGraphQlTests
             .Find(Builders<BsonDocument>.Filter.Regex("ns", new BsonRegularExpression("^" +
                 Regex.Escape(entityPrefix))))
             .ToListAsync();
-        var reads = entries.Where(e => e.Contains("responseLength")).ToList();
+        // The profiler records the whole database, and the fixtures that run in parallel on the same MongoDB server read
+        // it too. The engine names its clients "OctoMesh-<database>-...", and the database name is unique per fixture.
+        var ownClients = $"OctoMesh-{_fixture.SystemDatabaseName}-";
+        var recorded = entries.Where(e => e.Contains("responseLength"))
+            .ToLookup(e => e.GetValue("appName", "").AsString.StartsWith(ownClients, StringComparison.Ordinal));
+        var reads = recorded[true].ToList();
+        reads.Should().NotBeEmpty($"every query of these tests reads entities through a client named {ownClients}*");
+        if (whileRecording != null)
+        {
+            recorded[false].Should().NotBeEmpty("the read of the other instance falls into the recording");
+        }
+
         _fixture.OutputHelper?.WriteLine(
             $"projected={projected}: {reads.Count} reads, {reads.Sum(r => r["responseLength"].ToInt64())} bytes");
 
