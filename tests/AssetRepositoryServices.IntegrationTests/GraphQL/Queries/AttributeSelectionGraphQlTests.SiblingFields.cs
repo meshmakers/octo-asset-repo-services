@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -77,16 +78,50 @@ public partial class AttributeSelectionGraphQlTests
             "the filter of the aliased sibling must not reach these rows");
     }
 
-    private async Task AssertSiblingFieldsReadAsAloneAsync(string order, Func<string, string> query, string itemPath,
-        string? definitionRtId)
+    /// <summary>
+    ///     All fixtures share one MongoDB server, and an OctoMesh instance that attaches or deletes a tenant reads the
+    ///     tenant registry of every database on its server. Such a read of a fixture that runs in parallel is no read of
+    ///     the query, whichever of the three recorded requests it falls into.
+    /// </summary>
+    [Theory]
+    [InlineData("both")]
+    [InlineData("rows alone")]
+    [InlineData("aggregations alone")]
+    public async Task AReadOfAnotherInstance_WhileRecording_IsNoReadOfTheQuery(string recordedRequest)
     {
+        static string Query(string fields) => $$"""
+            { runtime { transientQuery { simple(ckId: "AssetRepositoryIntegrationTest/Car",
+                columnPaths: ["name", "licensePlate"]) { items { {{fields}} } } } } }
+            """;
+
+        await AssertSiblingFieldsReadAsAloneAsync("rows first", Query, "data.runtime.transientQuery.simple.items[0]",
+            null, recordedRequest);
+    }
+
+    // The registry read of another instance: a find without filter and projection, over a client of its own.
+    private async Task ReadTenantRegistryAsAnotherInstanceAsync()
+    {
+        var settings = MongoClientSettings.FromConnectionString(_fixture.GetConnectionString());
+        settings.ApplicationName = $"OctoMesh-anotherinstance-{Guid.NewGuid()}";
+        using var client = new MongoClient(settings);
+        await client.GetDatabase(_fixture.SystemDatabaseName).GetCollection<BsonDocument>("RtEntity_SystemTenant")
+            .Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+    }
+
+    private async Task AssertSiblingFieldsReadAsAloneAsync(string order, Func<string, string> query, string itemPath,
+        string? definitionRtId, string? foreignReadDuring = null)
+    {
+        Func<Task>? ForeignRead(string request) =>
+            request == foreignReadDuring ? ReadTenantRegistryAsAnotherInstanceAsync : null;
+
         var fields = order == "rows first"
             ? TransientRows + "\n" + DescriptionAggregations
             : DescriptionAggregations + "\n" + TransientRows;
 
-        var both = await RunAsync(query(fields), projected: true);
-        var rowsAlone = await RunAsync(query(TransientRows), projected: true);
-        var aggregationsAlone = await RunAsync(query(DescriptionAggregations), projected: true);
+        var both = await RunAsync(query(fields), projected: true, ForeignRead("both"));
+        var rowsAlone = await RunAsync(query(TransientRows), projected: true, ForeignRead("rows alone"));
+        var aggregationsAlone = await RunAsync(query(DescriptionAggregations), projected: true,
+            ForeignRead("aggregations alone"));
 
         both.Json.Should().NotContain("\"errors\"", order);
         rowsAlone.Json.Should().NotContain("\"errors\"", order);
