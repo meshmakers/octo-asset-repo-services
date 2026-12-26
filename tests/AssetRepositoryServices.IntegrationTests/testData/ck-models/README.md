@@ -19,7 +19,7 @@ git -C ../octo-identity-services archive origin/main src/Persistence.IdentityCkM
 
 # 2. compile them with octo-ckc (a DebugL build of octo-construction-kit-engine, a catalog that holds the System version
 #    the model depends on)
-dotnet <engine>/bin/DebugL/net10.0/publish/octo-ckc.dll -c compile \
+dotnet <engine>/bin/DebugL/net11.0/publish/octo-ckc.dll -c compile \
   -p <scratch>/src/Persistence.IdentityCkModel/ConstructionKit -o <scratch>/out -lce true -lcr <catalog root>
 
 # 3. copy <scratch>/out/ck-system.identity-3.yaml to ck-system.identity-<version>.yaml here and update
@@ -40,7 +40,7 @@ model there with `CK_SERVICE_MANAGED_MODEL`. Do not refresh it: it documents the
 Compiler output of `System.Communication` 4.26.0 (octo-communication-controller-services `origin/main` 2eab3b2b,
 `src/SystemCommunicationCkModel/ConstructionKit`) and of its dependency `System.Bot` 3.9.0 (octo-bot-services
 `origin/main` 3022595b, `src/SystemBotCkModel/ConstructionKit`), taken from the `out/` folder of a DebugL build
-(`bin/DebugL/net10.0/octo-ck-libraries/<project>/out/ck-system.communication-4.yaml`, `ck-system.bot-3.yaml`).
+(`bin/DebugL/net11.0/octo-ck-libraries/<project>/out/ck-system.communication-4.yaml`, `ck-system.bot-3.yaml`).
 `Fixtures/CommunicationWriteGuardFixture` imports both as embedded models; `Security/CommunicationWriteGuardGraphQlTests`
 runs the engine's per-type writer sets (default writer rule) against the real workload, site, repository and service-account types.
 Refresh them when System.Communication adds a type with deploy-deciding fields; `EveryTypeWithDeployDecidingFields_IsGuarded`
