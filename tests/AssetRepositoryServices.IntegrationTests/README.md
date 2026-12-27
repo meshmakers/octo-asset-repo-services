@@ -390,7 +390,7 @@ dotnet test tests/AssetRepositoryServices.IntegrationTests/ -c DebugL --filter "
   cells on a host with `StreamData:Recompute:SweepGracePeriod` zero or the default 2 h. Pass criterion: grace on and repeat rule on
   give 0 / 0 / 0 in every placement (`RepeatRuleOn`). The other cells are characterisation tests (`RepeatRuleOff_Characterisation`,
   and `RepeatRuleOn` without grace): they assert only that the dump and the load ran and record the observed result.
-  The table is written to `placement-matrix-results.md` next to the test assembly (`bin/DebugL/net10.0/`).
+  The table is written to `placement-matrix-results.md` next to the test assembly (`bin/DebugL/net11.0/`).
 - **Staging area**: `file://` inside the CrateDB container. CrateDB does not create the directories of `COPY ... TO DIRECTORY`, so the
   tests create the slice folders through a container exec and make them writable (`RollupDumpRestoreSmokeTests.PrepareStagingAsync`);
   the cluster setting `stats.jobs_log_filter` is set once per process (`RollupTestKit`), without it the copy refuses to run.

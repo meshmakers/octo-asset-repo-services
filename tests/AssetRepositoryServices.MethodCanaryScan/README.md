@@ -84,7 +84,7 @@ second the per-signal coverage of the collector output and the window of the col
    octo-cli -c LogInClientCredentials --context local_tmp-canary-scan
    dotnet build tests/MethodCanaryScanCkModel -c DebugL
    octo-cli -c ImportCk -w --context local_tmp-canary-scan \
-     -f tests/MethodCanaryScanCkModel/bin/DebugL/net10.0/octo-ck-libraries/MethodCanaryScanCkModel/out/ck-methodcanaryscan.yaml
+     -f tests/MethodCanaryScanCkModel/bin/DebugL/net11.0/octo-ck-libraries/MethodCanaryScanCkModel/out/ck-methodcanaryscan.yaml
    ```
 
 4. The scan (one command):
