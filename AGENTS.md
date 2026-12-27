@@ -5,12 +5,12 @@ code it covers.
 
 ## What this repo is
 
-This is the **Octo Asset Repository Services** - a multi-tenant ASP.NET Core 10.0 backend service that provides GraphQL
+This is the **Octo Asset Repository Services** - a multi-tenant ASP.NET Core 11.0 backend service that provides GraphQL
 and REST API access to data products in the Octo Mesh ecosystem. The service manages runtime entities, construction
 kit models, and time-series stream data stored in MongoDB.
 
 **Key Technologies:**
-- .NET 10.0 (ASP.NET Core Web API)
+- .NET 11.0 (ASP.NET Core Web API)
 - GraphQL (GraphQL.NET v8.8.5) with dynamic schema generation per tenant
 - MongoDB via Octo Runtime Engine
 - Multi-tenancy with tenant-specific schemas and databases
