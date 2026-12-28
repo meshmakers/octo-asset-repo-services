@@ -22,8 +22,9 @@ it themselves. So the catch-all of every `ModelsController` action and of `Large
 (`catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })`); before, they answered 500 with
 `InternalServerErrorDto`. `Models/{modelName}/MigrationHistory` resolves the tenant before it reads the history, because
 the migration service answers an empty history (200) for a tenant it cannot find. `BlueprintsController` catches `PersistenceException` (the base of `TenantException`) before its
-catch-all and answers 400, unchanged. Known limitation: `Models/ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt`
-do not resolve the tenant in this service; they enqueue a job, and a job for a missing tenant still fails with 500.
+catch-all and answers 400, unchanged. `Models/ExportRtByQuery`, `ExportRtByDeepGraph` and `ImportRt` only enqueue a job:
+they ask the tenant registry first (`ISystemContext.IsTenantRegisteredAsync`, no tenant context and no CK model import) and
+throw the tenant-not-found before a file is cached or a job is sent. Their own 400 and 401 answers come before that check.
 Tests: `TenantNotFoundGatePipelineTests` (real gate and route constraint, real controllers).
 
 **Tenant APIs** (`TenantApi/v1/Controllers/`):
