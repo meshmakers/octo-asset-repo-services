@@ -47,7 +47,10 @@ internal static class BlueprintUpdatePreviewMapper
             TenantOwnedUpdateAvailable = ToDtos(preview.TenantOwnedUpdateAvailable),
             IsBlocked = preview.IsCkUpgradeBlocked,
             CkUpdateSet = preview.CkUpdateSet.ToList(),
-            Blockers = ToDtos(preview.CkUpgradeBlockers)
+            Blockers = ToDtos(preview.CkUpgradeBlockers),
+            Reversibility = ToDto(preview.Reversibility),
+            SnapshotError = preview.SnapshotError,
+            NotRestorable = ToDtos(preview.NotRestorable)
         };
     }
 
@@ -74,8 +77,57 @@ internal static class BlueprintUpdatePreviewMapper
             TenantOwnedUpdateAvailable = ToDtos(result.TenantOwnedUpdateAvailable),
             IsBlocked = result.IsCkUpgradeBlocked,
             CkUpdateSet = result.CkUpdateSet.ToList(),
-            Blockers = ToDtos(result.CkUpgradeBlockers)
+            Blockers = ToDtos(result.CkUpgradeBlockers),
+            SnapshotId = result.SnapshotId,
+            Reversibility = ToDto(result.Reversibility),
+            NotRestorable = ToDtos(result.NotRestorable)
         };
+    }
+
+    /// <summary>
+    ///     The verdict whether an operation can be undone; null when the engine did not judge it.
+    /// </summary>
+    public static BlueprintReversibilityDto? ToDto(BlueprintReversibility? reversibility)
+    {
+        return reversibility == null
+            ? null
+            : new BlueprintReversibilityDto
+            {
+                IsReversible = reversibility.IsReversible,
+                Reasons = reversibility.Reasons.Select(r => new BlueprintIrreversibleReasonDto
+                {
+                    Cause = r.Cause.ToString(),
+                    Subject = r.Subject,
+                    Message = r.Message
+                }).ToList()
+            };
+    }
+
+    /// <summary>
+    ///     Attributes whose old value is not restorable, identity only.
+    /// </summary>
+    public static List<BlueprintNotRestorableAttributeDto> ToDtos(IEnumerable<BlueprintNotRestorableAttribute> attributes)
+    {
+        return attributes.Select(a => new BlueprintNotRestorableAttributeDto
+        {
+            EntityId = a.EntityId,
+            CkTypeId = a.CkTypeId,
+            EntityWellKnownName = a.EntityWellKnownName,
+            AttributeName = a.AttributeName
+        }).ToList();
+    }
+
+    /// <summary>
+    ///     The snapshots of the installed blueprints an install changed.
+    /// </summary>
+    public static List<BlueprintSnapshotReferenceDto> ToDtos(IEnumerable<BlueprintSnapshotReference> snapshots)
+    {
+        return snapshots.Select(s => new BlueprintSnapshotReferenceDto
+        {
+            SnapshotId = s.SnapshotId,
+            BlueprintName = s.BlueprintName,
+            Reversibility = ToDto(s.Reversibility)!
+        }).ToList();
     }
 
     /// <summary>

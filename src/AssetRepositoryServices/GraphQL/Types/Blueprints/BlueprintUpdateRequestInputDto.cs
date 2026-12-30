@@ -30,4 +30,7 @@ internal sealed class BlueprintUpdateRequestInputDto
 
     /// <summary>AB#6315: confirms blanking for exactly these entity/attribute pairs.</summary>
     public List<BlueprintBlankingConfirmationInputDto>? ConfirmedBlankings { get; set; }
+
+    /// <summary><c>Required</c> or <c>AllowWithout</c>; null means the default of the installation.</summary>
+    public string? Snapshot { get; set; }
 }

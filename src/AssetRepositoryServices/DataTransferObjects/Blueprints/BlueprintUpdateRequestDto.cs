@@ -45,4 +45,12 @@ public class BlueprintUpdateRequestDto
     ///     otherwise). Ignored by the preview and by a dry run, which only report the blockers.
     /// </summary>
     public bool ForceBreakingUpdate { get; set; }
+
+    /// <summary>
+    ///     Whether the values the update overwrites must be saved first: <c>Required</c> (stops without a snapshot) or
+    ///     <c>AllowWithout</c> (runs also when none can be saved; the result then says that there is no way back). Default:
+    ///     <c>Required</c> where the installation has backups switched on. Where it has not, nothing is saved, and
+    ///     <c>Required</c> is refused with 400.
+    /// </summary>
+    public string? Snapshot { get; set; }
 }

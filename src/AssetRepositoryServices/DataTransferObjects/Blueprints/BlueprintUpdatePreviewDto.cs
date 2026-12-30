@@ -103,6 +103,20 @@ public class BlueprintUpdatePreviewDto
     /// </summary>
     public List<CkModelCatalog.CkUpgradeBlockerDto> Blockers { get; set; } = [];
 
+    /// <summary>
+    ///     Whether the update can be undone, with one reason per cause; <c>null</c> when it was not judged. Without a
+    ///     snapshot of the overwritten values the cause is <c>NoSnapshot</c>.
+    /// </summary>
+    public BlueprintReversibilityDto? Reversibility { get; set; }
+
+    /// <summary>
+    ///     Why no snapshot of the overwritten values can be saved. The update is then refused, unless it runs with
+    ///     <c>Snapshot = AllowWithout</c>.
+    /// </summary>
+    public string? SnapshotError { get; set; }
+
+    /// <summary>Attributes whose old value is not restorable. Identity only.</summary>
+    public List<BlueprintNotRestorableAttributeDto> NotRestorable { get; set; } = [];
 }
 
 /// <summary>

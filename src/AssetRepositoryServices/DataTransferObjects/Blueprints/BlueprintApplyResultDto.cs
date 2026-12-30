@@ -91,4 +91,22 @@ public class BlueprintApplyResultDto
     ///     the blockers a caller forced past, or those a dry run reports. Empty when nothing breaks.
     /// </summary>
     public List<CkModelCatalog.CkUpgradeBlockerDto> Blockers { get; set; } = [];
+
+    /// <summary>Update only: id of the snapshot of the overwritten values; <c>null</c> when none was saved.</summary>
+    public string? SnapshotId { get; set; }
+
+    /// <summary>
+    ///     Update only: whether the update can be undone, with one reason per cause; <c>null</c> when it was not judged. Without a
+    ///     snapshot of the overwritten values the cause is <c>NoSnapshot</c>.
+    /// </summary>
+    public BlueprintReversibilityDto? Reversibility { get; set; }
+
+    /// <summary>Update only: attributes whose old value is not restorable. Identity only.</summary>
+    public List<BlueprintNotRestorableAttributeDto> NotRestorable { get; set; } = [];
+
+    /// <summary>
+    ///     Install only: the snapshots of the installed blueprints the install changed. Empty when it changed none or
+    ///     backups are switched off.
+    /// </summary>
+    public List<BlueprintSnapshotReferenceDto> Snapshots { get; set; } = [];
 }

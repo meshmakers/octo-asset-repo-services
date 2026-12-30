@@ -21,6 +21,7 @@ using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.Serialization;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.ConstructionKit.Contracts.ModelCatalogs;
 using Meshmakers.Octo.ConstructionKit.Contracts.Serialization;
@@ -546,6 +547,17 @@ public static class RuntimeEngineBuilderExtensions
         builder.Services.AddOptions<CreateTimeBlueprintOptions>()
             .BindConfiguration(CreateTimeBlueprintOptions.SectionName);
         builder.Services.AddTransient<ICreateTimeBlueprintApplier, CreateTimeBlueprintApplier>();
+
+        // The values a blueprint update overwrites: off by default, switched on per installation. The limits in the same
+        // section are read by the engine; a value it cannot work with stops the start instead of the next update.
+        builder.Services.AddOptions<BlueprintBackupOptions>().BindConfiguration(BlueprintBackupOptions.SectionName)
+            .ValidateOnStart();
+        builder.Services.AddOptions<BlueprintSnapshotOptions>()
+            .Validate(o => o is { KeepPerBlueprint: > 0, MaxDocumentBytes: > 1024 and <= 15_000_000, MaxTotalBytes: > 0, LockMinutes: > 0 },
+                $"{BlueprintSnapshotOptions.SectionName}: KeepPerBlueprint, MaxTotalBytes and LockMinutes must be positive, " +
+                "MaxDocumentBytes must be between 1025 and 15000000.")
+            .ValidateOnStart();
+        builder.Services.AddTransient<IBlueprintSnapshotReader, BlueprintSnapshotReader>();
 
         // AB#5432: CK model health as a platform function instead of a blueprint pipeline.
         //

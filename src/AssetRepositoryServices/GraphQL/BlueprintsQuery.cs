@@ -3,6 +3,7 @@ using GraphQL.Types;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.ConstructionKit.Engine.BlueprintCatalogs;
@@ -254,8 +255,13 @@ internal sealed class BlueprintsQuery : ObjectGraphType
 
             var targetBlueprintId = new BlueprintId(input.TargetVersion);
             // A read-only preview keeps the runtime query time limit: a time-out ends as ASSET1008.
-            var preview = await blueprintService.PreviewUpdateAsync(
-                gql.TenantId, targetBlueprintId, input.UpdateMode, ctx.CancellationToken);
+            if (!BlueprintsMutation.TryGetSnapshotMode(ctx, input.Snapshot, out var snapshotMode)) return null;
+            var preview = snapshotMode == BlueprintSnapshotMode.Off
+                ? await blueprintService.PreviewUpdateAsync(
+                    gql.TenantId, targetBlueprintId, input.UpdateMode, ctx.CancellationToken)
+                : await blueprintService.PreviewUpdateAsync(
+                    gql.TenantId, targetBlueprintId, input.UpdateMode,
+                    BlueprintsMutation.CreateUpdateOptions(input, snapshotMode), ctx.CancellationToken);
 
             return BlueprintUpdatePreviewMapper.ToDto(preview, input.TargetVersion);
         }

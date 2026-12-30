@@ -80,5 +80,17 @@ internal sealed class BlueprintUpdatePreviewDtoType : ObjectGraphType<BlueprintU
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<BlueprintCkUpgradeBlockerDtoType>>>>("blockers")
             .Description("AB#6871: the installed models the CK update set would break (same entries as the library status).")
             .Resolve(ctx => ctx.Source!.Blockers);
+
+        Field<BlueprintReversibilityDtoType>("reversibility")
+            .Description("Whether the update can be undone, with one reason per cause; null when it was not judged.")
+            .Resolve(ctx => ctx.Source!.Reversibility);
+
+        Field<NonNullGraphType<ListGraphType<NonNullGraphType<BlueprintNotRestorableAttributeDtoType>>>>("notRestorable")
+            .Description("Attributes whose old value is not restorable: secrets stored as plain text, files of deleted entities. Identity only, no values.")
+            .Resolve(ctx => ctx.Source!.NotRestorable);
+
+        Field<StringGraphType>("snapshotError")
+            .Description("Why the overwritten values cannot be saved. The update is then refused unless it runs with snapshot AllowWithout.")
+            .Resolve(ctx => ctx.Source!.SnapshotError);
     }
 }

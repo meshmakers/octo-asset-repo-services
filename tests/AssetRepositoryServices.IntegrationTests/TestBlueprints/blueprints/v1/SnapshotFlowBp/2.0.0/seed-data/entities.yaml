@@ -1,0 +1,26 @@
+$schema: https://schemas.meshmakers.cloud/runtime-model.schema.json
+dependencies:
+  - AssetRepositoryIntegrationTest
+entities:
+  - rtId: 67000099aaaa1111cccc0001
+    ckTypeId: AssetRepositoryIntegrationTest/Customer
+    rtWellKnownName: SnapshotFlowCustomer
+    attributes:
+      - id: AssetRepositoryIntegrationTest/FirstName
+        value: Flow
+      - id: AssetRepositoryIntegrationTest/LastName
+        value: Customer
+      - id: AssetRepositoryIntegrationTest/Street
+        value: Seed Street 2
+      - id: AssetRepositoryIntegrationTest/PostalCode
+        value: 5020
+      - id: AssetRepositoryIntegrationTest/City
+        value: Salzburg
+      - id: AssetRepositoryIntegrationTest/Country
+        value: Austria
+  - rtId: 67000099aaaa1111cccc0002
+    ckTypeId: AssetRepositoryIntegrationTest/ServiceCredential
+    rtWellKnownName: SnapshotFlowCredentialKept
+    attributes:
+      - id: AssetRepositoryIntegrationTest/ServiceCredentialName
+        value: kept

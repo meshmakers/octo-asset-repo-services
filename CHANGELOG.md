@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- AB#11302 New: a blueprint update or install can save the values it overwrites before its first change. **Off by default
+  in every environment**; switched on per installation with `OCTO_BLUEPRINTSNAPSHOTS__ENABLED=true`, only when every
+  service that reads runtime entities runs an engine that withholds the content (`docs/blueprint-snapshots.md`). With
+  backups off nothing changes for updates and installs. Preview, dry run and update result (REST and GraphQL) carry the
+  verdict `reversibility` with one reason per cause, `notRestorable` and `snapshotError` / `snapshotId`; an install lists
+  `snapshots`. New optional request member `snapshot` (`Required`, `AllowWithout`): with `AllowWithout` the operation runs
+  also when nothing can be saved, and the result says so. With backups on, an operation that cannot save the values, or
+  meets another running update of the blueprint, answers `409` with the code `BLUEPRINT_SNAPSHOT_FAILED`,
+  `BLUEPRINT_SNAPSHOT_TOO_LARGE` or `BLUEPRINT_UPDATE_RUNNING`. New read endpoints `GET blueprints/snapshots` and
+  `GET blueprints/snapshots/{snapshotId}` (role `DataModelManagement`, token of the tenant): secrets are only named, and
+  entities of a type the caller may not read are hidden and mark the answer as incomplete. The newest 5 snapshots per
+  blueprint are kept (`OCTO_BLUEPRINTSNAPSHOTS__KEEPPERBLUEPRINT`).
 - AB#11250 Fix (results change): `aggregations` of a stored query (`runtimeQuery(rtId) { items { aggregations } }`) now
   uses the same set of entities as its `rows`. Before, it ignored the stored field filters and the stored
   `navigationFilterMode` and aggregated - and loaded - every entity of the CK type. **Visible effect:** for a stored
