@@ -108,7 +108,7 @@ public class CkDeclaredIndexesTests
     public async Task ListOfTypes_AnswersTheFieldForEveryType()
     {
         var result = await _fixture.ExecuteGraphQlAsync(
-            "{ constructionKit { types(first: 500) { items { rtCkTypeId { fullName } declaredIndexes { name state } } } } }");
+            "{ constructionKit { types(first: 500) { items { rtCkTypeId declaredIndexes { name state } } } } }");
         var json = _fixture.SerializeGraphQl(result);
         result.Errors.Should().BeNullOrEmpty(json);
 
