@@ -49,7 +49,7 @@ public sealed class CkIndexStateService(ISystemContext systemContext, ILogger<Ck
             EvaluatedTypeCount = types.Count,
             FailedCount = Count(types, CkDeclaredIndexState.Failed),
             MissingCount = Count(types, CkDeclaredIndexState.Missing),
-            UnknownCount = types.Sum(t => t.Indexes.Count(i => i.State == null && i.CollectionCount > 0)),
+            UnknownCount = types.Sum(t => t.Indexes.Count(i => i.State == null && HasUnreadCollection(i))),
             Items = types.SelectMany(t => t.Indexes
                     .Where(i => states is not { Count: > 0 } || (i.State is { } state && states.Contains(state)))
                     .Select(i => ToDto(t, i)))
@@ -72,8 +72,10 @@ public sealed class CkIndexStateService(ISystemContext systemContext, ILogger<Ck
                          i.InstalledVersion != null && i.ModelState == nameof(ModelState.Available)))
             {
                 var ofModel = byModel[$"{item.Name}-{item.InstalledVersion}"].ToList();
-                item.FailedIndexCount = Count(ofModel, CkDeclaredIndexState.Failed);
-                item.MissingIndexCount = Count(ofModel, CkDeclaredIndexState.Missing);
+                // A 0 says that there is none. With an unread collection nobody can say that; what was found still counts.
+                var unknown = ofModel.Any(t => t.Indexes.Any(HasUnreadCollection));
+                item.FailedIndexCount = KnownCount(Count(ofModel, CkDeclaredIndexState.Failed), unknown);
+                item.MissingIndexCount = KnownCount(Count(ofModel, CkDeclaredIndexState.Missing), unknown);
             }
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
@@ -93,6 +95,15 @@ public sealed class CkIndexStateService(ISystemContext systemContext, ILogger<Ck
 
     private static int Count(IEnumerable<CkTypeIndexStates> types, CkDeclaredIndexState state) =>
         types.Sum(t => t.Indexes.Count(i => i.State == state));
+
+    /// <summary>
+    ///     Whether the indexes of a collection that needs the index could not be read. Its state can still be failed or
+    ///     missing because of another collection. An index no collection needs has none.
+    /// </summary>
+    private static bool HasUnreadCollection(CkDeclaredIndex index) =>
+        index.CollectionCount > 0 && (index.State == null || index.AffectedCollections.Any(c => c.State == null));
+
+    private static int? KnownCount(int count, bool unknown) => count == 0 && unknown ? null : count;
 
     private static CkIndexStateItemDto ToDto(CkTypeIndexStates type, CkDeclaredIndex index) => new()
     {

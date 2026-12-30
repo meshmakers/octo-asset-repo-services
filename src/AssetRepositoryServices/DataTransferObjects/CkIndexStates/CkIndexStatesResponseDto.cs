@@ -7,8 +7,9 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.Ck
 public class CkIndexStatesResponseDto
 {
     /// <summary>
-    ///     Number of selected types that were evaluated. 0 when no type matches the model or the type of the request, so a
-    ///     misspelled name is not taken for a tenant without a problem.
+    ///     Number of selected types that were evaluated. Types of a model that is not <c>Available</c> are not evaluated.
+    ///     0 when no evaluated type matches the model or the type of the request, so a misspelled name is not taken for a
+    ///     tenant without a problem.
     /// </summary>
     public int EvaluatedTypeCount { get; set; }
 

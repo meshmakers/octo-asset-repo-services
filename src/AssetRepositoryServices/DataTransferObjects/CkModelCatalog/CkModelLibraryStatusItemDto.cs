@@ -137,8 +137,9 @@ public class CkModelLibraryStatusItemDto
     /// <summary>
     ///     Number of indexes the types of the installed model declare whose last build failed. Information only: it changes
     ///     neither <see cref="ModelState" /> nor <see cref="NeedsAction" />, and no update is blocked by it. <c>null</c>
-    ///     when it is not known: the model is not installed or not <c>Available</c>, or the indexes could not be read in
-    ///     time. The list is at <c>GET {tenantId}/v1/Models/IndexStates</c>. Optional: older clients ignore it.
+    ///     when it is not known: the model is not installed or not <c>Available</c>, the indexes could not be read in time,
+    ///     or none was found while the indexes of a collection of the model could not be read. The list is at
+    ///     <c>GET {tenantId}/v1/Models/IndexStates</c>. Optional: older clients ignore it.
     /// </summary>
     public int? FailedIndexCount { get; set; }
 

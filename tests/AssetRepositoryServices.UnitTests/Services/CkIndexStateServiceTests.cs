@@ -93,6 +93,35 @@ public class CkIndexStateServiceTests
         status.Items[0].MissingIndexCount.Should().BeNull();
     }
 
+    /// <summary>A 0 next to an unread collection would call a model healthy that nobody could check.</summary>
+    [Fact]
+    public async Task LibraryStatus_ShowsNoZero_WhenACollectionOfTheModelCouldNotBeRead()
+    {
+        Returns(Type("Unread-1.0.0", "A", CkDeclaredIndexState.Applied, null),
+            Type("Partly-1.0.0", "B", CkDeclaredIndexState.Failed, null),
+            Type("Healthy-1.0.0", "C", CkDeclaredIndexState.Applied),
+            new CkTypeIndexStates(new CkId<CkTypeId>("Hidden-1.0.0/E"), new CkModelId("Hidden-1.0.0"),
+                [new CkDeclaredIndex("E_0", IndexTypes.Ascending, ["Name"], false, CkDeclaredIndexState.Missing, null, null, 2,
+                    [new CkDeclaredIndexCollection("E1", "E_0", CkDeclaredIndexState.Missing, null, null),
+                        new CkDeclaredIndexCollection("E2", "E_0", null, null, null)])]),
+            new CkTypeIndexStates(new CkId<CkTypeId>("Unused-1.0.0/D"), new CkModelId("Unused-1.0.0"),
+                [new CkDeclaredIndex(null, IndexTypes.Ascending, ["Name"], false, null, null, null, 0, [])]));
+        var status = new CkModelLibraryStatusResponseDto
+        {
+            Items =
+            [
+                Row("Unread", "1.0.0", "Available"), Row("Partly", "1.0.0", "Available"),
+                Row("Healthy", "1.0.0", "Available"), Row("Unused", "1.0.0", "Available"),
+                Row("Hidden", "1.0.0", "Available")
+            ]
+        };
+
+        await _sut.AddIndexCountsAsync(TenantId, status, TestContext.Current.CancellationToken);
+
+        status.Items.Select(i => (i.FailedIndexCount, i.MissingIndexCount)).Should()
+            .Equal((null, null), (1, null), (0, 0), (0, 0), (null, 1));
+    }
+
     [Theory]
     [InlineData("failed", CkDeclaredIndexState.Failed)]
     [InlineData("MISSING", CkDeclaredIndexState.Missing)]

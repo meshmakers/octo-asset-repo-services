@@ -96,8 +96,8 @@ The pipeline runs the shared `TenantAuthorizationMiddleware` (`UseOctoTenantAuth
 route tenant against the caller's `tenant_id` claim. How it treats **client-credentials** tokens is
 operator-settable, and `Program.cs` binds that setting with
 `builder.Services.AddOctoTenantAuthorization(builder.Configuration)` — section `TenantAuthorization`,
-i.e. **`OCTO_TENANTAUTHORIZATION__SERVICETOKENENFORCEMENT`** = `Disabled` | `LogOnly` (default) |
-`Enforce`, plus `OCTO_TENANTAUTHORIZATION__CROSSTENANTSERVICECLIENTIDS__0…` for the allow-list.
+i.e. **`OCTO_TENANTAUTHORIZATION__SERVICETOKENENFORCEMENT`** = `Disabled` | `LogOnly` |
+`Enforce` (default), plus `OCTO_TENANTAUTHORIZATION__CROSSTENANTSERVICECLIENTIDS__0…` for the allow-list.
 
 The `Add…` call is what makes the variable take effect; the `Use…` call alone runs on the built-in
 defaults (asset-repo, bot-services and MCP were in exactly that state, so an estate-wide
@@ -130,7 +130,7 @@ client needs it granted (`AddUserToRole`, or membership in a group that carries 
 | `POST system/v1/ckmodelcatalog/refresh`, `ckmodelcatalog/{name}/refresh` | `DataModelManagementPolicy` |
 | `POST system/v1/blueprints/catalogs/refresh`, `blueprints/catalogs/{name}/refresh` | `DataModelManagementPolicy` |
 | Catalog browsing (GET), blueprint history/current/updates/installations, `updates/preview` | read-only policies |
-| ResolveDependencies, CheckUpgrade, LibraryStatus, ValidateCk | `TenantAssetApiReadOnlyPolicy` |
+| ResolveDependencies, CheckUpgrade, LibraryStatus, IndexStates, ValidateCk | `TenantAssetApiReadOnlyPolicy` |
 | `POST {tenant}/v1/Models/ImportRt` (octo-cli `ImportRt`) | `ImportRtPolicy`: scope `octo_api` **and** one of the roles `DataModelManagement`, `TenantManagement`; refusal `403` with code `ImportRtRoleRequired`. The role part follows `DataPermissions:DefaultWriters:Mode` (engine `docs/data-permissions.md`): `Enforce` refuses and logs `Default writer rule (Enforce, refused): client ...`, `AuditOnly` (the default) logs `Default writer rule (AuditOnly, not blocked): client ...` and lets the call pass, `Off` passes; a mode value outside the enum refuses (fail closed). Both lines name the token's `client_id` (`none` without one), principal kind and roles, never the `sub` or a token. The scope part refuses in every mode. Every entity of the file is judged by the engine's default writer rule as well (message 178). |
 
 In-process paths do not pass the HTTP policy and are not affected: the services' own CK models and service-managed blueprints

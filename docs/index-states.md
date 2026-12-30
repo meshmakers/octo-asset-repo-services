@@ -43,20 +43,38 @@ The response has `evaluatedTypeCount`, `failedCount`, `missingCount`, `unknownCo
 (lower case), `errorText`, `recordedAt`, `collectionCount` and `affectedCollections[]`.
 
 - **The counts cover the selection, not the `state` filter.** A script decides with `failedCount + missingCount`.
-- **`evaluatedTypeCount` 0** means that no type matches `modelName` or `ckTypeId`. A client reports that as an error, or a
-  misspelled name looks like a healthy tenant.
-- **`unknownCount`** above 0 means that the answer is incomplete.
+- **Only types of `Available` models are evaluated.** The types of any other model are in no count, also not in
+  `unknownCount`; `LibraryStatus` shows the state of the model.
+- **`evaluatedTypeCount` 0** means that no evaluated type matches `modelName` or `ckTypeId`: a misspelled name, or a model
+  that is not `Available`. A client reports that as an error, or it looks like a healthy tenant.
+- **`unknownCount`** above 0 means that the indexes of a collection could not be read.
 
 ## Library status
 
 `failedIndexCount` and `missingIndexCount` are information. They change neither `modelState` nor `needsAction` or
 `isBlocked`, so no update is blocked by them. They are null when they are not known: the model is not installed or not
 `Available`, or the indexes could not be read within 15 seconds. The status is then answered without them, and the service
-logs a warning. The endpoint adds the counts (`ICkIndexStateService.AddIndexCountsAsync`); the observability sweep, which
-reads the library status of every tenant in the background, does not.
+logs a warning. When the indexes of single collections cannot be read, a counter of the models with types in them is null
+instead of 0; a counter with findings keeps them. So 0 always means that every index was checked.
+
+The endpoint adds the counts (`ICkIndexStateService.AddIndexCountsAsync`); the observability sweep, which reads the library
+status of every tenant in the background, does not.
 
 Order of magnitude (local stack, 2060 types with 2430 declared indexes in 436 collections): 1.3 s for the whole tenant,
 under 2 s for the library status and for GraphQL over all types.
+
+## Repair a failed or missing index
+
+Indexes are built when a **new version** of the model is imported, and today that is the only intended way to repair one:
+
+1. For a failed unique index, clean the data first: `errorText` names the index, the full text with the duplicate value is
+   in the log of the service that ran the import.
+2. Raise the version of the CK model (no other change is needed) and import it.
+3. Read the states again; the index is `applied`.
+
+These do **not** build an index: importing the installed version again (it reports success and changes nothing, also with
+`forceBreakingUpdate`), clearing the tenant cache, restarting a service, reinstalling the blueprint. A command that repairs
+the indexes without a new version is planned (AB#11878).
 
 ## Access
 
@@ -66,4 +84,5 @@ default, user tokens with `UserTokenEnforcement=Enforce` (the code default is `L
 error texts hold no entity values, for every caller: the
 engine cuts a duplicate key error at the key. Never return `CkType.IndexStates` directly, it holds the full text.
 
-Tests: `CkDeclaredIndexesTests`, `CkIndexStateServiceTests`, `TenantNotFoundGatePipelineTests`.
+Tests: `CkDeclaredIndexesTests`, `CkIndexStateServiceTests`, `ModelsControllerIndexStatesTests`,
+`TenantNotFoundGatePipelineTests`.
