@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using Asp.Versioning;
 using Duende.IdentityModel;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.CkIndexStates;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.CkModelCatalog;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkImport;
@@ -17,6 +18,7 @@ using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts.CkModelMigrations;
 using Meshmakers.Octo.Runtime.Contracts.Exchange;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Microsoft.AspNetCore.Authorization;
@@ -724,6 +726,7 @@ public class ModelsController : ControllerBase
     ///     Returns the merged status of all CK model libraries: installed models
     ///     combined with catalog availability, version comparison, and action flags.
     /// </summary>
+    /// <param name="indexStateService">Reads the index counts of the installed models</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>Combined library status for all known models</returns>
     [HttpGet]
@@ -732,7 +735,8 @@ public class ModelsController : ControllerBase
     [ProducesResponseType(typeof(CkModelLibraryStatusResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
-    public async Task<IActionResult> GetLibraryStatus(CancellationToken cancellationToken = default)
+    public async Task<IActionResult> GetLibraryStatus([FromServices] ICkIndexStateService indexStateService,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -745,7 +749,75 @@ public class ModelsController : ControllerBase
             // AB#5432: the computation lives in ICkModelLibraryStatusService so the periodic
             // CK-model observability sweep can ask the same question for a tenant it has no
             // request for. This endpoint is now only the HTTP shell around it.
-            return Ok(await _libraryStatusService.GetLibraryStatusAsync(tenantId, cancellationToken));
+            var status = await _libraryStatusService.GetLibraryStatusAsync(tenantId, cancellationToken);
+            // Only here: the sweep asks for every tenant and does not use the counts.
+            await indexStateService.AddIndexCountsAsync(tenantId, status, cancellationToken);
+            return Ok(status);
+        }
+        catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
+        }
+    }
+
+    // GET: {tenantId}/v1/Models/IndexStates
+    /// <summary>
+    ///     Returns which indexes the CK types of the tenant declare and whether the database holds them: applied, failed
+    ///     or missing. One call covers the whole tenant.
+    /// </summary>
+    /// <param name="indexStateService">Reads the index states</param>
+    /// <param name="modelName">Only types of this model (name without version, case-sensitive)</param>
+    /// <param name="ckTypeId">Only this type (id without versions, for example <c>Energy/MeteringPoint</c>)</param>
+    /// <param name="state">Only indexes in these states (<c>applied</c>, <c>failed</c>, <c>missing</c>; repeatable).
+    /// Without it every declared index is returned. The counts of the response always cover the whole selection.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The declared indexes with their states</returns>
+    [HttpGet]
+    [Route("IndexStates")]
+    [Authorize(AssetRepositoryServiceConstants.TenantAssetApiReadOnlyPolicy)]
+    [ProducesResponseType(typeof(CkIndexStatesResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(OperationFailedErrorDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(InternalServerErrorDto), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> GetIndexStates([FromServices] ICkIndexStateService indexStateService,
+        [FromQuery] string? modelName = null, [FromQuery] string? ckTypeId = null, [FromQuery] string[]? state = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = HttpContext.GetTenantId();
+        if (string.IsNullOrEmpty(tenantId))
+        {
+            return BadRequest(new OperationFailedErrorDto("TenantId is required"));
+        }
+
+        var states = new List<CkDeclaredIndexState>();
+        foreach (var value in state ?? [])
+        {
+            if (CkIndexStateService.FromWire(value) is not { } known)
+            {
+                return BadRequest(new OperationFailedErrorDto(
+                    $"Unknown state '{value}'. Allowed: applied, failed, missing."));
+            }
+
+            states.Add(known);
+        }
+
+        RtCkId<CkTypeId>? type = null;
+        if (!string.IsNullOrWhiteSpace(ckTypeId))
+        {
+            try
+            {
+                type = new RtCkId<CkTypeId>(ckTypeId);
+            }
+            catch (Exception)
+            {
+                return BadRequest(new OperationFailedErrorDto(
+                    $"'{ckTypeId}' is not a type id. Expected: <model>/<type>, without versions."));
+            }
+        }
+
+        try
+        {
+            return Ok(await indexStateService.GetIndexStatesAsync(tenantId,
+                string.IsNullOrWhiteSpace(modelName) ? null : modelName, type, states, cancellationToken));
         }
         catch (Exception ex) when (ex is not TenantException { IsTenantNotFound: true })
         {

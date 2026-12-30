@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- AB#5373 New: an operator sees which index a CK type declares exists, failed or is missing. GraphQL
+  `CkType.declaredIndexes` returns name, kind, fields, unique, state, error text and time; `GET
+  {tenantId}/v1/Models/IndexStates` returns the same for a whole tenant in one call, filtered by `modelName`, `ckTypeId` and
+  `state`, with counts for scripts. `LibraryStatus` has the new optional members `failedIndexCount` and `missingIndexCount`
+  per installed model; model state, `needsAction` and `isBlocked` do not change. An index is missing also when no state was
+  ever recorded. Error texts hold no entity values, for every caller. Needs the `octo-construction-kit-engine-mongodb`
+  version with `ITenantContext.GetIndexStatesAsync`. Docs: `docs/index-states.md`.
 - AB#11302 New: a blueprint update or install can save the values it overwrites before its first change. **Off by default
   in every environment**; switched on per installation with `OCTO_BLUEPRINTSNAPSHOTS__ENABLED=true`, only when every
   service that reads runtime entities runs an engine that withholds the content (`docs/blueprint-snapshots.md`). With

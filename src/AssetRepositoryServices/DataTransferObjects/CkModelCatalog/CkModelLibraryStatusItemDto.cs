@@ -133,4 +133,18 @@ public class CkModelLibraryStatusItemDto
     ///     held back. Never parse it.
     /// </summary>
     public string? HeldBackReason { get; set; }
+
+    /// <summary>
+    ///     Number of indexes the types of the installed model declare whose last build failed. Information only: it changes
+    ///     neither <see cref="ModelState" /> nor <see cref="NeedsAction" />, and no update is blocked by it. <c>null</c>
+    ///     when it is not known: the model is not installed or not <c>Available</c>, or the indexes could not be read in
+    ///     time. The list is at <c>GET {tenantId}/v1/Models/IndexStates</c>. Optional: older clients ignore it.
+    /// </summary>
+    public int? FailedIndexCount { get; set; }
+
+    /// <summary>
+    ///     Number of indexes the types of the installed model declare and the database does not hold, without a recorded
+    ///     failure. <c>null</c> as for <see cref="FailedIndexCount" />.
+    /// </summary>
+    public int? MissingIndexCount { get; set; }
 }
