@@ -8,6 +8,7 @@ using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.RequestHandling;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
@@ -35,6 +36,7 @@ public class BlueprintsMutationCkUpgradeBlockedTests
     private const string Target = "Shop-2.0.0";
 
     private readonly IBlueprintService _blueprintService = A.Fake<IBlueprintService>();
+    private bool _backupsEnabled;
 
     private static BlueprintCkUpgradeBlocker Registration() => new()
     {
@@ -205,6 +207,87 @@ public class BlueprintsMutationCkUpgradeBlockedTests
         error.GetProperty("message").GetString().Should().Be("conflict");
     }
 
+    [Theory]
+    [InlineData(false, "", BlueprintSnapshotMode.Off)]
+    [InlineData(true, "", BlueprintSnapshotMode.Required)]
+    [InlineData(true, ", snapshot: \"AllowWithout\"", BlueprintSnapshotMode.AllowWithout)]
+    public async Task SnapshotOption_ReachesTheEngine_AndTheVerdictTheCaller(bool enabled, string option,
+        BlueprintSnapshotMode expected)
+    {
+        _backupsEnabled = enabled;
+        A.CallTo(() => _blueprintService.ApplyUpdateAsync(TenantId, A<BlueprintId>._, A<BlueprintUpdateMode>._,
+                A<BlueprintUpdateOptions?>.That.Matches(o => o!.Snapshot == expected), A<CancellationToken>._))
+            .Returns(new BlueprintUpdateResult
+            {
+                Success = true, SnapshotId = "s1",
+                Reversibility = new BlueprintReversibility
+                {
+                    Reasons =
+                    [
+                        new BlueprintIrreversibleReason { Cause = BlueprintIrreversibleCause.CkMigration, Subject = "S", Message = "M" }
+                    ]
+                }
+            });
+
+        var root = await ExecuteAsync(
+            $$"""
+              mutation { blueprints { applyUpdate(input: { targetVersion: "{{Target}}"{{option}} }) {
+                snapshotId reversibility { isReversible reasons { cause subject message } }
+                notRestorable { attributeName } snapshots { snapshotId } } } }
+              """);
+
+        root.TryGetProperty("errors", out _).Should().BeFalse(root.GetRawText());
+        var update = root.GetProperty("data").GetProperty("blueprints").GetProperty("applyUpdate");
+        update.GetProperty("snapshotId").GetString().Should().Be("s1");
+        update.GetProperty("reversibility").GetProperty("isReversible").GetBoolean().Should().BeFalse();
+        update.GetProperty("reversibility").GetProperty("reasons")[0].GetProperty("cause").GetString().Should().Be("CkMigration");
+    }
+
+    [Fact]
+    public async Task SnapshotRequired_WithBackupsOff_IsRefused_AndNothingRuns()
+    {
+        foreach (var mutation in new[]
+                 {
+                     $$"""mutation { blueprints { applyUpdate(input: { targetVersion: "{{Target}}", snapshot: "Required" }) { success } } }""",
+                     $$"""mutation { blueprints { install(blueprintId: "{{Target}}", snapshot: "Required") { success } } }"""
+                 })
+        {
+            var error = (await ExecuteAsync(mutation)).GetProperty("errors").EnumerateArray().Should().ContainSingle().Subject;
+            error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("BAD_REQUEST");
+        }
+
+        A.CallTo(_blueprintService).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ARunningUpdate_IsReportedWithItsCode()
+    {
+        A.CallTo(() => _blueprintService.ApplyUpdateAsync(TenantId, A<BlueprintId>._, A<BlueprintUpdateMode>._,
+                A<BlueprintUpdateOptions?>._, A<CancellationToken>._))
+            .Returns(new BlueprintUpdateResult
+            {
+                Success = false, SnapshotErrorCode = BlueprintSnapshotErrorCodes.Running, Errors = ["runs"]
+            });
+
+        var error = (await ExecuteAsync(ApplyUpdateMutation)).GetProperty("errors").EnumerateArray().Should().ContainSingle().Subject;
+
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("BLUEPRINT_UPDATE_RUNNING");
+    }
+
+    [Fact]
+    public async Task AnInstallThatCannotSaveTheValues_IsReportedWithItsCode()
+    {
+        var op = new OperationResult();
+        op.AddMessage(new OperationMessage(MessageLevel.Error, null, 0, "BLUEPRINT_SNAPSHOT_TOO_LARGE: larger than the limit"));
+        A.CallTo(() => _blueprintService.ApplyBlueprintAsync(TenantId, A<BlueprintId>._, A<BlueprintApplyOptions>._,
+                A<CancellationToken>._))
+            .Returns(BlueprintApplicationResult.Failed(op));
+
+        var error = (await ExecuteAsync(InstallMutation)).GetProperty("errors").EnumerateArray().Should().ContainSingle().Subject;
+
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("BLUEPRINT_SNAPSHOT_TOO_LARGE");
+    }
+
     [Fact]
     public async Task WithoutTheAdminRole_IsForbidden_AsOneError()
     {
@@ -269,6 +352,7 @@ public class BlueprintsMutationCkUpgradeBlockedTests
         services.AddSingleton(environment);
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(_blueprintService);
+        services.Configure<BlueprintBackupOptions>(o => o.Enabled = _backupsEnabled);
         // The blueprint graph types are resolved by type; register them like the application does.
         foreach (var type in typeof(BlueprintApplyResultDtoType).Assembly.GetTypes()
                      .Where(t => t is { IsAbstract: false, IsClass: true } && t.Namespace == typeof(BlueprintApplyResultDtoType).Namespace

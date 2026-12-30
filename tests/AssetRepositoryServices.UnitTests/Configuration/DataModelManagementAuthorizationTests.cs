@@ -22,6 +22,7 @@ using Xunit;
 using SystemBlueprintsController = Meshmakers.Octo.Backend.AssetRepositoryServices.SystemApi.v1.Controllers.BlueprintsController;
 using SystemCkModelCatalogController = Meshmakers.Octo.Backend.AssetRepositoryServices.SystemApi.v1.Controllers.CkModelCatalogController;
 using TenantBlueprintsController = Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers.BlueprintsController;
+using TenantBlueprintSnapshotsController = Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers.BlueprintSnapshotsController;
 using TenantModelsController = Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers.ModelsController;
 
 namespace AssetRepositoryServices.UnitTests.Configuration;
@@ -47,6 +48,9 @@ public class DataModelManagementAuthorizationTests
             { typeof(TenantBlueprintsController), nameof(TenantBlueprintsController.ApplyUpdate) },
             { typeof(TenantBlueprintsController), nameof(TenantBlueprintsController.Uninstall) },
             { typeof(TenantBlueprintsController), nameof(TenantBlueprintsController.PreviewUninstall) },
+            // Read only, but they show values blueprint updates overwrote.
+            { typeof(TenantBlueprintSnapshotsController), nameof(TenantBlueprintSnapshotsController.List) },
+            { typeof(TenantBlueprintSnapshotsController), nameof(TenantBlueprintSnapshotsController.Get) },
             { typeof(SystemBlueprintsController), nameof(SystemBlueprintsController.RefreshAllCatalogs) },
             { typeof(SystemBlueprintsController), nameof(SystemBlueprintsController.RefreshCatalog) },
             { typeof(SystemCkModelCatalogController), nameof(SystemCkModelCatalogController.RefreshAll) },

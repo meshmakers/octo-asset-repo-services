@@ -46,13 +46,16 @@ internal static class FilesTenantGuard
     }
 
     /// <summary>
-    ///     Pure check, no side effects: a bearer user token whose tenant differs from the route tenant.
+    ///     Pure check, no side effects: a bearer user token whose tenant differs from the route tenant. With
+    ///     <paramref name="includeServiceTokens" /> a token without a user subject is checked the same way (blueprint
+    ///     snapshots).
     /// </summary>
-    public static FilesTenantMismatch? FindMismatch(ClaimsPrincipal? user, string routeTenantId)
+    public static FilesTenantMismatch? FindMismatch(ClaimsPrincipal? user, string routeTenantId,
+        bool includeServiceTokens = false)
     {
         if (user?.Identity is not { IsAuthenticated: true, AuthenticationType: { } authType } ||
             !authType.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ||
-            !user.HasClaim(c => c.Type == "sub" || c.Type == ClaimTypes.NameIdentifier))
+            (!includeServiceTokens && !user.HasClaim(c => c.Type == "sub" || c.Type == ClaimTypes.NameIdentifier)))
         {
             return null;
         }

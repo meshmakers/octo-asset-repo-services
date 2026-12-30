@@ -4,6 +4,7 @@ using Duende.IdentityModel;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintValidation;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.UpgradeGuard;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
@@ -15,6 +16,7 @@ using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.TenantApi.v1.Controllers;
 
@@ -33,6 +35,7 @@ public class BlueprintsController : ControllerBase
     private readonly IAuthorizationService _authorizationService;
     private readonly ILogger<BlueprintsController> _logger;
     private readonly IBlueprintDraftValidationService? _draftValidation;
+    private readonly BlueprintBackupOptions _backupOptions;
 
     /// <summary>
     ///     Constructor
@@ -43,14 +46,17 @@ public class BlueprintsController : ControllerBase
     /// <param name="authorizationService">Authorization service (checks the policy a forced breaking update needs)</param>
     /// <param name="logger">Logger</param>
     /// <param name="draftValidation">Blueprint draft validation</param>
+    /// <param name="backupOptions">Whether this installation saves what a blueprint operation overwrites (default: no)</param>
     public BlueprintsController(
         ITenantBlueprintHistory blueprintHistory,
         IBlueprintService blueprintService,
         ITenantBlueprintInstallations blueprintInstallations,
         IAuthorizationService authorizationService,
         ILogger<BlueprintsController> logger,
-        IBlueprintDraftValidationService? draftValidation = null)
+        IBlueprintDraftValidationService? draftValidation = null,
+        IOptions<BlueprintBackupOptions>? backupOptions = null)
     {
+        _backupOptions = backupOptions?.Value ?? new BlueprintBackupOptions();
         _draftValidation = draftValidation;
         _blueprintHistory = blueprintHistory;
         _blueprintService = blueprintService;
@@ -130,6 +136,11 @@ public class BlueprintsController : ControllerBase
     ///         Requires the data model management policy (AB#8529): scope <c>octo_api</c> and the tenant role
     ///         <c>DataModelManagement</c>; otherwise <c>403</c> with the code <c>DataModelManagementRequired</c>.
     ///     </para>
+    ///     <para>
+    ///         Where the installation saves the overwritten values, an operation that cannot save them, or that meets another
+    ///         running update of the blueprint, answers <c>409</c> with the code <c>BLUEPRINT_SNAPSHOT_FAILED</c>,
+    ///         <c>BLUEPRINT_SNAPSHOT_TOO_LARGE</c> or <c>BLUEPRINT_UPDATE_RUNNING</c>; the detail says what was changed.
+    ///     </para>
     /// </summary>
     /// <param name="request">Apply request</param>
     /// <param name="cancellationToken">Cancellation token</param>
@@ -168,6 +179,11 @@ public class BlueprintsController : ControllerBase
                 return BadRequest(new OperationFailedErrorDto($"Invalid BlueprintId: {e.Message}"));
             }
 
+            if (!_backupOptions.TryGetMode(request.Snapshot, out var snapshotMode, out var snapshotOptionError))
+            {
+                return BadRequest(new OperationFailedErrorDto(snapshotOptionError!));
+            }
+
             if (request.ForceBreakingUpdate && !await MayForceBreakingUpdateAsync())
             {
                 return Forbid();
@@ -181,7 +197,8 @@ public class BlueprintsController : ControllerBase
                 new BlueprintApplyOptions
                 {
                     Force = request.Force,
-                    CkUpgradeGuard = GuardMode(request.ForceBreakingUpdate)
+                    CkUpgradeGuard = GuardMode(request.ForceBreakingUpdate),
+                    Snapshot = snapshotMode
                 },
                 cancellationToken);
 
@@ -206,8 +223,10 @@ public class BlueprintsController : ControllerBase
                     .Select(m => m.MessageText)
                     .ToList();
 
-                return BadRequest(new OperationFailedErrorDto(
-                    string.Join(", ", errors.Count > 0 ? errors : ["Blueprint apply failed"])));
+                var failure = string.Join(", ", errors.Count > 0 ? errors : ["Blueprint apply failed"]);
+                return BlueprintSnapshotError.CodeOf(result) is { } snapshotErrorCode
+                    ? BlueprintSnapshotError.CreateResult(snapshotErrorCode, blueprintId.FullName, failure)
+                    : BadRequest(new OperationFailedErrorDto(failure));
             }
 
             LogForcedBreakingUpdate(tenantId, blueprintId.FullName, result.CkUpdateSet, result.CkUpgradeBlockers);
@@ -225,6 +244,7 @@ public class BlueprintsController : ControllerBase
                 SeedDataFilesApplied = result.AppliedSeedDataFiles.Count,
                 LoadedCkModels = result.LoadedCkModels.Select(m => m.ToString()).ToList(),
                 ArchiveActivations = BlueprintUpdatePreviewMapper.ToDtos(result.ArchiveActivations),
+                Snapshots = BlueprintUpdatePreviewMapper.ToDtos(result.Snapshots),
                 Warnings = result.OperationResult.Messages
                     .Where(m => m.MessageLevel == MessageLevel.Warning)
                     .Select(m => m.MessageText)
@@ -450,14 +470,18 @@ public class BlueprintsController : ControllerBase
 
             var targetBlueprintId = new BlueprintId(request.TargetVersion);
             var updateMode = Enum.Parse<BlueprintUpdateMode>(request.UpdateMode, ignoreCase: true);
+            if (!_backupOptions.TryGetMode(request.Snapshot, out var snapshotMode, out var snapshotOptionError))
+            {
+                return BadRequest(new OperationFailedErrorDto(snapshotOptionError!));
+            }
 
             // A read-only preview keeps the runtime query time limit; a time-out is rethrown below and
-            // answered by RuntimeQueryTimeoutExceptionFilter (504, ASSET1008).
-            var preview = await _blueprintService.PreviewUpdateAsync(
-                tenantId,
-                targetBlueprintId,
-                updateMode,
-                cancellationToken);
+            // answered by RuntimeQueryTimeoutExceptionFilter (504, ASSET1008). Only a time-out while the backup is
+            // planned is not: the engine reports it as snapshotError, and the update itself has no such limit.
+            var preview = snapshotMode == BlueprintSnapshotMode.Off
+                ? await _blueprintService.PreviewUpdateAsync(tenantId, targetBlueprintId, updateMode, cancellationToken)
+                : await _blueprintService.PreviewUpdateAsync(tenantId, targetBlueprintId, updateMode,
+                    CreateUpdateOptions(request, snapshotMode), cancellationToken);
 
             return Ok(BlueprintUpdatePreviewMapper.ToDto(preview, request.TargetVersion));
         }
@@ -494,6 +518,11 @@ public class BlueprintsController : ControllerBase
     ///         Requires the data model management policy (AB#8529): scope <c>octo_api</c> and the tenant role
     ///         <c>DataModelManagement</c>; otherwise <c>403</c> with the code <c>DataModelManagementRequired</c>.
     ///     </para>
+    ///     <para>
+    ///         Where the installation saves the overwritten values, an operation that cannot save them, or that meets another
+    ///         running update of the blueprint, answers <c>409</c> with the code <c>BLUEPRINT_SNAPSHOT_FAILED</c>,
+    ///         <c>BLUEPRINT_SNAPSHOT_TOO_LARGE</c> or <c>BLUEPRINT_UPDATE_RUNNING</c>; the detail says what was changed.
+    ///     </para>
     /// </summary>
     /// <param name="request">Update request</param>
     /// <param name="cancellationToken">Cancellation token</param>
@@ -529,28 +558,17 @@ public class BlueprintsController : ControllerBase
             var targetBlueprintId = new BlueprintId(request.TargetVersion);
             var updateMode = Enum.Parse<BlueprintUpdateMode>(request.UpdateMode, ignoreCase: true);
 
+            if (!_backupOptions.TryGetMode(request.Snapshot, out var snapshotMode, out var snapshotOptionError))
+            {
+                return BadRequest(new OperationFailedErrorDto(snapshotOptionError!));
+            }
+
             if (request.ForceBreakingUpdate && !await MayForceBreakingUpdateAsync())
             {
                 return Forbid();
             }
 
-            var options = new BlueprintUpdateOptions
-            {
-                DryRun = request.DryRun,
-                AllowBlanking = request.AllowBlanking,
-                ConfirmedBlankings = BlueprintUpdatePreviewMapper.ToConfirmations(request.ConfirmedBlankings),
-                CkUpgradeGuard = GuardMode(request.ForceBreakingUpdate)
-            };
-
-            if (request.ConflictResolutions != null)
-            {
-                options.ConflictResolutions = new Dictionary<string, ConflictResolution>();
-                foreach (var resolution in request.ConflictResolutions)
-                {
-                    options.ConflictResolutions[resolution.Key] =
-                        Enum.Parse<ConflictResolution>(resolution.Value, ignoreCase: true);
-                }
-            }
+            var options = CreateUpdateOptions(request, snapshotMode);
 
             // A blueprint run reads and writes whole types: no runtime query time limit (batch path).
             using var noQueryTimeLimit = RuntimeQueryTimeLimit.Disable();
@@ -570,6 +588,11 @@ public class BlueprintsController : ControllerBase
                 }
 
                 var failure = string.Join(", ", result.Errors.Count > 0 ? result.Errors : ["Update failed"]);
+                if (result.SnapshotErrorCode != null)
+                {
+                    return BlueprintSnapshotError.CreateResult(result.SnapshotErrorCode, targetBlueprintId.FullName, failure);
+                }
+
                 return result.CkUpgradeGuardFailed
                     ? StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(failure))
                     : BadRequest(new OperationFailedErrorDto(failure));
@@ -596,6 +619,21 @@ public class BlueprintsController : ControllerBase
             return StatusCode(StatusCodes.Status500InternalServerError, new InternalServerErrorDto(ex.Message));
         }
     }
+
+    /// <summary>
+    ///     The engine options of an update request. The preview judges with the same options as the update.
+    /// </summary>
+    private static BlueprintUpdateOptions CreateUpdateOptions(BlueprintUpdateRequestDto request,
+        BlueprintSnapshotMode snapshotMode) => new()
+    {
+        DryRun = request.DryRun,
+        AllowBlanking = request.AllowBlanking,
+        ConfirmedBlankings = BlueprintUpdatePreviewMapper.ToConfirmations(request.ConfirmedBlankings),
+        CkUpgradeGuard = GuardMode(request.ForceBreakingUpdate),
+        ConflictResolutions = request.ConflictResolutions?.ToDictionary(r => r.Key,
+            r => Enum.Parse<ConflictResolution>(r.Value, ignoreCase: true)),
+        Snapshot = snapshotMode
+    };
 
     /// <summary>
     ///     AB#6871: the guard mode of a request. Every REST apply is guarded; the caller may only override it with

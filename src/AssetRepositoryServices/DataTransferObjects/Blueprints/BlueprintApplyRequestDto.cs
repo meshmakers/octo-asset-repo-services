@@ -24,4 +24,12 @@ public class BlueprintApplyRequestDto
     ///     otherwise). Not to be confused with <see cref="Force" />, which only re-applies seed data.
     /// </summary>
     public bool ForceBreakingUpdate { get; set; }
+
+    /// <summary>
+    ///     Whether the values the install overwrites must be saved first: <c>Required</c> (stops without a snapshot) or
+    ///     <c>AllowWithout</c> (runs also when none can be saved; the result then says that there is no way back). Default:
+    ///     <c>Required</c> where the installation has backups switched on. Where it has not, nothing is saved, and
+    ///     <c>Required</c> is refused with 400.
+    /// </summary>
+    public string? Snapshot { get; set; }
 }

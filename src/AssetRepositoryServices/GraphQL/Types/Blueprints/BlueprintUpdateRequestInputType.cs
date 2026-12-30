@@ -31,5 +31,8 @@ internal sealed class BlueprintUpdateRequestInputType : InputObjectGraphType<Blu
 
         Field<ListGraphType<NonNullGraphType<BlueprintBlankingConfirmationInputType>>>("confirmedBlankings")
             .Description("Confirms blanking for exactly these entity/attribute pairs; everything else stays kept. Ignored when allowBlanking is true.");
+
+        Field<StringGraphType>("snapshot")
+            .Description("Whether the overwritten values must be saved first: Required, or AllowWithout to run also when they cannot be saved (there is then no way back). Default: Required where the installation has backups switched on; where it has not, nothing is saved and Required is refused.");
     }
 }

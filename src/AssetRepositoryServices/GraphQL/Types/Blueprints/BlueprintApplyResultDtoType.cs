@@ -82,5 +82,21 @@ internal sealed class BlueprintApplyResultDtoType : ObjectGraphType<BlueprintApp
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<BlueprintCkUpgradeBlockerDtoType>>>>("blockers")
             .Description("AB#6871: the installed models the CK update set would break (same entries as the library status).")
             .Resolve(ctx => ctx.Source!.Blockers);
+
+        Field<BlueprintReversibilityDtoType>("reversibility")
+            .Description("Update only: Whether the update can be undone, with one reason per cause; null when it was not judged.")
+            .Resolve(ctx => ctx.Source!.Reversibility);
+
+        Field<NonNullGraphType<ListGraphType<NonNullGraphType<BlueprintNotRestorableAttributeDtoType>>>>("notRestorable")
+            .Description("Update only: Attributes whose old value is not restorable: secrets stored as plain text, files of deleted entities. Identity only, no values.")
+            .Resolve(ctx => ctx.Source!.NotRestorable);
+
+        Field<StringGraphType>("snapshotId")
+            .Description("Update only: id of the snapshot of the overwritten values; null when none was saved.")
+            .Resolve(ctx => ctx.Source!.SnapshotId);
+
+        Field<NonNullGraphType<ListGraphType<NonNullGraphType<BlueprintSnapshotReferenceDtoType>>>>("snapshots")
+            .Description("Install only: the snapshots of the installed blueprints the install changed.")
+            .Resolve(ctx => ctx.Source!.Snapshots);
     }
 }

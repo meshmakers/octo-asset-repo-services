@@ -3,6 +3,7 @@ using GraphQL.Types;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.DataTransferObjects.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Types.Blueprints;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
@@ -10,6 +11,7 @@ using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
 using Meshmakers.Octo.Runtime.Contracts.Blueprints;
 using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Services.Infrastructure.Authorization;
+using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 
@@ -39,6 +41,7 @@ internal sealed class BlueprintsMutation : ObjectGraphType
             .Description("Applies a blueprint to the tenant for the first time. With force=true, re-applies seed data via upsert (recovery path).")
             .Argument<NonNullGraphType<StringGraphType>>("blueprintId", "Fully-qualified blueprint id (Name-Version).")
             .Argument<BooleanGraphType>("force", "Re-apply seed data even if the same version is already recorded. Defaults to false.")
+            .Argument<StringGraphType>("snapshot", "Whether the overwritten values must be saved first: Required, or AllowWithout to run also when they cannot be saved (there is then no way back). Default: Required where the installation has backups switched on; where it has not, nothing is saved and Required is refused.")
             .ResolveAsync(ResolveInstallAsync);
 
         Field<BlueprintApplyResultDtoType>("applyUpdate")
@@ -76,6 +79,8 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 return null;
             }
 
+            if (!TryGetSnapshotMode(ctx, ctx.GetArgument<string?>("snapshot"), out var snapshotMode)) return null;
+
             var gql = (GraphQlUserContext)ctx.UserContext;
             var blueprintService = ctx.RequestServices!.GetRequiredService<IBlueprintService>();
 
@@ -85,7 +90,10 @@ internal sealed class BlueprintsMutation : ObjectGraphType
             using var noQueryTimeLimit = RuntimeQueryTimeLimit.Disable();
             var result = await blueprintService.ApplyBlueprintAsync(
                 gql.TenantId, blueprintId,
-                new BlueprintApplyOptions { Force = force, CkUpgradeGuard = BlueprintCkUpgradeGuardMode.Enforce },
+                new BlueprintApplyOptions
+                {
+                    Force = force, CkUpgradeGuard = BlueprintCkUpgradeGuardMode.Enforce, Snapshot = snapshotMode
+                },
                 ctx.CancellationToken);
 
             if (!result.IsSuccess)
@@ -108,7 +116,7 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 ctx.Errors.Add(new ExecutionError(string.Join(", ",
                     errors.Count > 0 ? errors : new[] { "Blueprint apply failed" }))
                 {
-                    Code = "OPERATION_FAILED"
+                    Code = BlueprintSnapshotError.CodeOf(result) ?? "OPERATION_FAILED"
                 });
                 return null;
             }
@@ -124,6 +132,7 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 SeedDataFilesApplied = result.AppliedSeedDataFiles.Count,
                 LoadedCkModels = result.LoadedCkModels.Select(m => m.ToString()).ToList(),
                 ArchiveActivations = BlueprintUpdatePreviewMapper.ToDtos(result.ArchiveActivations),
+                Snapshots = BlueprintUpdatePreviewMapper.ToDtos(result.Snapshots),
                 Warnings = result.OperationResult.Messages
                     .Where(m => m.MessageLevel == MessageLevel.Warning)
                     .Select(m => m.MessageText)
@@ -161,23 +170,8 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 return null;
             }
 
-            var options = new BlueprintUpdateOptions
-            {
-                DryRun = input.DryRun,
-                AllowBlanking = input.AllowBlanking,
-                ConfirmedBlankings = BlueprintUpdatePreviewMapper.ToConfirmations(
-                    input.ConfirmedBlankings?.Select(c => new BlueprintBlankingConfirmationDto
-                        { RtId = c.RtId, AttributeName = c.AttributeName })),
-                // AB#6871: the tenant upgrade guard applies to every surface; GraphQL has no force option.
-                CkUpgradeGuard = BlueprintCkUpgradeGuardMode.Enforce
-            };
-
-            if (input.ConflictResolutions is { Count: > 0 })
-            {
-                options.ConflictResolutions = input.ConflictResolutions.ToDictionary(
-                    r => r.EntityId,
-                    r => Enum.Parse<ConflictResolution>(r.Resolution, ignoreCase: true));
-            }
+            if (!TryGetSnapshotMode(ctx, input.Snapshot, out var snapshotMode)) return null;
+            var options = CreateUpdateOptions(input, snapshotMode);
 
             // A blueprint run reads and writes whole types: no runtime query time limit (batch path).
             using var noQueryTimeLimit = RuntimeQueryTimeLimit.Disable();
@@ -198,7 +192,7 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 ctx.Errors.Add(new ExecutionError(string.Join(", ",
                     result.Errors.Count > 0 ? result.Errors : new[] { "Blueprint update failed" }))
                 {
-                    Code = "OPERATION_FAILED"
+                    Code = result.SnapshotErrorCode ?? "OPERATION_FAILED"
                 });
                 return null;
             }
@@ -224,7 +218,10 @@ internal sealed class BlueprintsMutation : ObjectGraphType
                 // AB#6871: a dry run reports what a real update would be refused for.
                 IsBlocked = result.IsCkUpgradeBlocked,
                 CkUpdateSet = result.CkUpdateSet.ToList(),
-                Blockers = BlueprintUpdatePreviewMapper.ToDtos(result.CkUpgradeBlockers)
+                Blockers = BlueprintUpdatePreviewMapper.ToDtos(result.CkUpgradeBlockers),
+                SnapshotId = result.SnapshotId,
+                Reversibility = BlueprintUpdatePreviewMapper.ToDto(result.Reversibility),
+                NotRestorable = BlueprintUpdatePreviewMapper.ToDtos(result.NotRestorable)
             };
         }
         catch (Exception e)
@@ -265,6 +262,39 @@ internal sealed class BlueprintsMutation : ObjectGraphType
             _logger.LogError(e, "Blueprint uninstall failed");
             return ctx.HandleException(e);
         }
+    }
+
+    /// <summary>The engine options of an update input. The preview judges with the same options as the update.</summary>
+    internal static BlueprintUpdateOptions CreateUpdateOptions(BlueprintUpdateRequestInputDto input,
+        BlueprintSnapshotMode snapshotMode) => new()
+    {
+        DryRun = input.DryRun,
+        AllowBlanking = input.AllowBlanking,
+        ConfirmedBlankings = BlueprintUpdatePreviewMapper.ToConfirmations(
+            input.ConfirmedBlankings?.Select(c => new BlueprintBlankingConfirmationDto
+                { RtId = c.RtId, AttributeName = c.AttributeName })),
+        // The tenant upgrade guard applies to every surface; GraphQL has no force option.
+        CkUpgradeGuard = BlueprintCkUpgradeGuardMode.Enforce,
+        ConflictResolutions = input.ConflictResolutions is { Count: > 0 }
+            ? input.ConflictResolutions.ToDictionary(r => r.EntityId,
+                r => Enum.Parse<ConflictResolution>(r.Resolution, ignoreCase: true))
+            : null,
+        Snapshot = snapshotMode
+    };
+
+    /// <summary>The snapshot mode of the request under the host configuration; adds the error when it is refused.</summary>
+    internal static bool TryGetSnapshotMode(IResolveFieldContext<object?> ctx, string? requested,
+        out BlueprintSnapshotMode mode)
+    {
+        var options = ctx.RequestServices?.GetService<IOptions<BlueprintBackupOptions>>()?.Value ??
+                      new BlueprintBackupOptions();
+        if (options.TryGetMode(requested, out mode, out var error))
+        {
+            return true;
+        }
+
+        ctx.Errors.Add(new ExecutionError(error!) { Code = "BAD_REQUEST" });
+        return false;
     }
 
     private static bool RequireBlueprintWriteRoles(IResolveFieldContext<object?> ctx, string operation)

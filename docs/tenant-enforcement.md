@@ -125,6 +125,7 @@ client needs it granted (`AddUserToRole`, or membership in a group that carries 
 | `POST {tenant}/v1/Models/ImportCk` (incl. `forceBreakingUpdate`) | `DataModelManagementPolicy` (was read-write before the role check) |
 | `POST {tenant}/v1/Models/ImportFromCatalog`, `ImportFromCatalogBatch` (octo-cli `FixAll`, incl. `forceBreakingUpdate`) | `DataModelManagementPolicy` |
 | `POST {tenant}/v1/blueprints/apply`, `POST blueprints/updates/apply`, `DELETE blueprints/{name}`, `POST blueprints/{name}/uninstall/preview` (dry run) | `DataModelManagementPolicy` (was read-write before the role check) |
+| `GET {tenant}/v1/blueprints/snapshots`, `GET blueprints/snapshots/{id}` (saved previous values) | `DataModelManagementPolicy`, and the token's tenant must be the route tenant in every mode of the tenant gate ([blueprint-snapshots.md](blueprint-snapshots.md)) |
 | GraphQL `blueprints { install, applyUpdate, uninstall }` | roles `AdminPanelManagement` **and** `DataModelManagement` (field level; missing `DataModelManagement` = error code `DataModelManagementRequired`) |
 | `POST system/v1/ckmodelcatalog/refresh`, `ckmodelcatalog/{name}/refresh` | `DataModelManagementPolicy` |
 | `POST system/v1/blueprints/catalogs/refresh`, `blueprints/catalogs/{name}/refresh` | `DataModelManagementPolicy` |
