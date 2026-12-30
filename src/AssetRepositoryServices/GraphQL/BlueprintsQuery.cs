@@ -254,7 +254,8 @@ internal sealed class BlueprintsQuery : ObjectGraphType
             var blueprintService = ctx.RequestServices!.GetRequiredService<IBlueprintService>();
 
             var targetBlueprintId = new BlueprintId(input.TargetVersion);
-            // A read-only preview keeps the runtime query time limit: a time-out ends as ASSET1008.
+            // A read-only preview keeps the runtime query time limit: a time-out ends as ASSET1008. Only a time-out while
+            // the backup is planned does not: the engine reports it as snapshotError, and the update has no such limit.
             if (!BlueprintsMutation.TryGetSnapshotMode(ctx, input.Snapshot, out var snapshotMode)) return null;
             var preview = snapshotMode == BlueprintSnapshotMode.Off
                 ? await blueprintService.PreviewUpdateAsync(

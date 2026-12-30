@@ -125,7 +125,7 @@ public class BlueprintSnapshotsControllerTests
     public async Task AFailure_ShowsNoSavedContent_NeitherInTheAnswerNorInTheLog(string path)
     {
         var failure = new InvalidOperationException($"cannot convert '{Marker}'", new JsonException(Marker));
-        A.CallTo(() => _reader.ListAsync(A<string>._, A<string?>._, A<CancellationToken>._)).Throws(failure);
+        A.CallTo(() => _reader.ListAsync(A<string>._, A<string?>._, A<RtSecurityContext>._, A<CancellationToken>._)).Throws(failure);
         A.CallTo(() => _reader.GetAsync(A<string>._, A<string>._, A<RtSecurityContext>._, A<int>._, A<int>._, A<CancellationToken>._))
             .Throws(failure);
 
@@ -153,7 +153,7 @@ public class BlueprintSnapshotsControllerTests
 
     private void GivenASnapshot(string tenantId)
     {
-        A.CallTo(() => _reader.ListAsync(tenantId, null, A<CancellationToken>._))
+        A.CallTo(() => _reader.ListAsync(tenantId, null, A<RtSecurityContext>._, A<CancellationToken>._))
             .Returns(new List<BlueprintSnapshotDto> { new() { SnapshotId = SnapshotId } });
         A.CallTo(() => _reader.GetAsync(tenantId, SnapshotId, A<RtSecurityContext>._, 0, 100, A<CancellationToken>._))
             .Returns(new BlueprintSnapshotDetailsDto { SnapshotId = SnapshotId });

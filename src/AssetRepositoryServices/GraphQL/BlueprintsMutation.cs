@@ -273,7 +273,7 @@ internal sealed class BlueprintsMutation : ObjectGraphType
         ConfirmedBlankings = BlueprintUpdatePreviewMapper.ToConfirmations(
             input.ConfirmedBlankings?.Select(c => new BlueprintBlankingConfirmationDto
                 { RtId = c.RtId, AttributeName = c.AttributeName })),
-        // AB#6871: the tenant upgrade guard applies to every surface; GraphQL has no force option.
+        // The tenant upgrade guard applies to every surface; GraphQL has no force option.
         CkUpgradeGuard = BlueprintCkUpgradeGuardMode.Enforce,
         ConflictResolutions = input.ConflictResolutions is { Count: > 0 }
             ? input.ConflictResolutions.ToDictionary(r => r.EntityId,

@@ -2,9 +2,11 @@ using System.Collections.Concurrent;
 using FakeItEasy;
 using FluentAssertions;
 using GraphQL;
+using GraphQL.SystemTextJson;
 using GraphQL.Types;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL;
 using Meshmakers.Octo.Backend.AssetRepositoryServices.GraphQL.Utils;
+using Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBackup;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Blueprints;
@@ -32,6 +34,7 @@ public class BlueprintsQueryTimeLimitTests
 
     private readonly IBlueprintService _blueprintService = A.Fake<IBlueprintService>();
     private readonly CapturingLoggerProvider _logs = new();
+    private bool _backupsEnabled;
 
     public static TheoryData<string> Queries => new() { UpdateInfoQuery, PreviewUpdateQuery };
 
@@ -51,6 +54,7 @@ public class BlueprintsQueryTimeLimitTests
         await using var services = new ServiceCollection()
             .AddSingleton(_blueprintService)
             .AddSingleton(loggerFactory)
+            .Configure<BlueprintBackupOptions>(o => o.Enabled = _backupsEnabled)
             .BuildServiceProvider();
         var tenant = A.Fake<ITenantContext>();
         A.CallTo(() => tenant.TenantId).Returns(TenantId);
@@ -93,6 +97,36 @@ public class BlueprintsQueryTimeLimitTests
         result.Errors!.Select(e => e.Code).Should().NotContain("ASSET1008");
         _logs.Entries.Should().Contain(e =>
             e.Level == LogLevel.Error && e.Category == typeof(BlueprintsQuery).FullName);
+    }
+
+    [Fact]
+    public async Task PreviewUpdate_WithBackupsOn_PassesTheOptions_AndShowsTheVerdict()
+    {
+        _backupsEnabled = true;
+        A.CallTo(() => _blueprintService.PreviewUpdateAsync(TenantId, new BlueprintId("Starter-2.0.0"), BlueprintUpdateMode.Full,
+                A<BlueprintUpdateOptions>.That.Matches(o => o.Snapshot == BlueprintSnapshotMode.AllowWithout), A<CancellationToken>._))
+            .Returns(new BlueprintUpdatePreview
+            {
+                SnapshotError = "too large",
+                Reversibility = new BlueprintReversibility
+                {
+                    Reasons =
+                    [
+                        new BlueprintIrreversibleReason { Cause = BlueprintIrreversibleCause.MigrationMode, Subject = "S", Message = "M" }
+                    ]
+                }
+            });
+
+        var result = await ExecuteAsync(
+            """
+            { previewUpdate(input: { targetVersion: "Starter-2.0.0", updateMode: FULL, snapshot: "AllowWithout" }) {
+              snapshotError reversibility { isReversible reasons { cause subject message } } } }
+            """);
+
+        result.Errors.Should().BeNullOrEmpty();
+        var json = new GraphQLSerializer().Serialize(result);
+        json.Should().Contain("\"snapshotError\":\"too large\"").And.Contain("\"isReversible\":false")
+            .And.Contain("\"cause\":\"MigrationMode\"");
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider

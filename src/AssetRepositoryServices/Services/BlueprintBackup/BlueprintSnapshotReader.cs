@@ -14,8 +14,11 @@ namespace Meshmakers.Octo.Backend.AssetRepositoryServices.Services.BlueprintBack
 /// <summary>Reads the saved values of blueprint updates for a caller.</summary>
 public interface IBlueprintSnapshotReader
 {
-    /// <summary>The snapshots of the tenant without their entities, newest first.</summary>
-    Task<IReadOnlyList<BlueprintSnapshotDto>> ListAsync(string tenantId, string? blueprintName,
+    /// <summary>
+    ///     The snapshots of the tenant without their entities, newest first, with the verdict as <paramref name="caller" />
+    ///     may see it.
+    /// </summary>
+    Task<IReadOnlyList<BlueprintSnapshotDto>> ListAsync(string tenantId, string? blueprintName, RtSecurityContext caller,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -42,11 +45,24 @@ public sealed class BlueprintSnapshotReader(
     private const string RecordAttributesMember = "attributes";
     private const string SecretEnvelopeMember = "secretEnvelope";
 
+    // The base type of the archives the engine names in a verdict.
+    private const string ArchiveModel = "System.StreamData";
+    private const string ArchiveType = "Archive";
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<BlueprintSnapshotDto>> ListAsync(string tenantId, string? blueprintName,
-        CancellationToken cancellationToken) =>
-        (await store.ListAsync(tenantId, blueprintName, cancellationToken).ConfigureAwait(false))
-        .Select(s => Describe(s, new BlueprintSnapshotDto())).ToList();
+        RtSecurityContext caller, CancellationToken cancellationToken)
+    {
+        var snapshots = await store.ListAsync(tenantId, blueprintName, cancellationToken).ConfigureAwait(false);
+        if (snapshots.Count == 0)
+        {
+            return [];
+        }
+
+        var filter = await CreateFilterAsync(tenantId, caller, cancellationToken).ConfigureAwait(false);
+        var mayNameArchives = MayNameArchives(tenantId, filter);
+        return snapshots.Select(s => Describe(s, new BlueprintSnapshotDto(), mayNameArchives)).ToList();
+    }
 
     /// <inheritdoc />
     public async Task<BlueprintSnapshotDetailsDto?> GetAsync(string tenantId, string snapshotId, RtSecurityContext caller,
@@ -58,9 +74,7 @@ public sealed class BlueprintSnapshotReader(
             return null;
         }
 
-        var repository = await repositoryProvider.GetRepositoryAsync(tenantId, cancellationToken).ConfigureAwait(false)
-                         ?? throw new InvalidOperationException("The tenant has no runtime repository.");
-        var filter = await readFilters.CreateAsync(repository, caller).ConfigureAwait(false);
+        var filter = await CreateFilterAsync(tenantId, caller, cancellationToken).ConfigureAwait(false);
         var types = new Dictionary<string, CkTypeGraph?>(StringComparer.Ordinal);
 
         // Null: the caller may not read every entity of the type, or the installed models do not know it.
@@ -69,8 +83,7 @@ public sealed class BlueprintSnapshotReader(
             if (!types.TryGetValue(ckTypeId, out var type))
             {
                 type = TryParse<CkTypeId>(ckTypeId, out var id) &&
-                       ckCache.TryGetRtCkType(tenantId, id, out var graph) &&
-                       (filter is not { HasEnforcement: true } || filter.IsFullyReadable(id.SemanticVersionedFullName))
+                       ckCache.TryGetRtCkType(tenantId, id, out var graph) && IsReadable(filter, id)
                     ? graph
                     : null;
                 types[ckTypeId] = type;
@@ -79,7 +92,8 @@ public sealed class BlueprintSnapshotReader(
             return type;
         }
 
-        var details = Describe(snapshot, new BlueprintSnapshotDetailsDto { Skip = skip, Take = take });
+        var details = Describe(snapshot, new BlueprintSnapshotDetailsDto { Skip = skip, Take = take },
+            MayNameArchives(tenantId, filter));
         details.Entities = snapshot.Entities.Skip(skip).Take(take)
             .Select(e => ToDto(tenantId, e, ReadableType)).ToList();
         // Over the whole snapshot, not only this page: an incomplete one must never look complete.
@@ -89,7 +103,35 @@ public sealed class BlueprintSnapshotReader(
         return details;
     }
 
-    private static T Describe<T>(BlueprintSnapshot snapshot, T dto) where T : BlueprintSnapshotDto
+    private async Task<RtDataSecurityQueryFilter?> CreateFilterAsync(string tenantId, RtSecurityContext caller,
+        CancellationToken cancellationToken)
+    {
+        var repository = await repositoryProvider.GetRepositoryAsync(tenantId, cancellationToken).ConfigureAwait(false)
+                         ?? throw new InvalidOperationException("The tenant has no runtime repository.");
+        return await readFilters.CreateAsync(repository, caller).ConfigureAwait(false);
+    }
+
+    private static bool IsReadable(RtDataSecurityQueryFilter? filter, RtCkId<CkTypeId> type) =>
+        filter is not { HasEnforcement: true } || filter.IsFullyReadable(type.SemanticVersionedFullName);
+
+    /// <summary>
+    ///     Whether the verdict may name an archive. The snapshot does not say of which type the named archive is, so the
+    ///     caller must be able to read every archive type; without a known one the name stays out.
+    /// </summary>
+    private bool MayNameArchives(string tenantId, RtDataSecurityQueryFilter? filter)
+    {
+        if (filter is not { HasEnforcement: true })
+        {
+            return true;
+        }
+
+        var archives = ckCache.GetCkTypes(tenantId).Where(t => t.GetBaseTypes(true).Any(b =>
+            string.Equals(b.ModelId.Name, ArchiveModel, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(b.ElementId.Name, ArchiveType, StringComparison.Ordinal))).ToList();
+        return archives.Count > 0 && archives.All(t => IsReadable(filter, t.CkTypeId.ToRtCkId()));
+    }
+
+    private static T Describe<T>(BlueprintSnapshot snapshot, T dto, bool mayNameArchives) where T : BlueprintSnapshotDto
     {
         dto.SnapshotId = snapshot.Id;
         dto.BlueprintName = snapshot.BlueprintName;
@@ -102,6 +144,16 @@ public sealed class BlueprintSnapshotReader(
         dto.CkModelsBefore = new Dictionary<string, string>(snapshot.CkModelsBefore);
         dto.CkModelsAfter = new Dictionary<string, string>(snapshot.CkModelsAfter);
         dto.Reversibility = BlueprintUpdatePreviewMapper.ToDto(snapshot.Reversibility)!;
+        if (!mayNameArchives)
+        {
+            foreach (var reason in dto.Reversibility.Reasons.Where(r => r.Cause == nameof(BlueprintIrreversibleCause.ArchiveChange)))
+            {
+                reason.Subject = string.Empty;
+                reason.Message = "The update changes an archive with a table in a way that cannot be changed back. " +
+                                 "You may not read every archive type, so the archive is not named.";
+            }
+        }
+
         return dto;
     }
 

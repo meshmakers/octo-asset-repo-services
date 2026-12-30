@@ -33,13 +33,12 @@ Switch it on per installation, and only when
 2. the engine contains the rule that a revived archived entity takes the values of the seed, so that the snapshot and the
    update follow the same rule.
 
-Test installations come first, production installations after the duration of an update has been measured there.
-
 Switching it off again keeps the snapshots. They stay readable until the blueprint is uninstalled or a later update with
 backups on deletes them.
 
 Not covered: blueprints the services apply themselves (`System.*` at start) and the blueprint a tenant create applies. They
-never save a snapshot.
+never save a snapshot. A `System.*` blueprint that a caller applies again with `force`, or that an install raises as a
+dependency, is an ordinary install and saves one.
 
 ## Requests
 
@@ -71,6 +70,9 @@ Preview, dry run and update result carry `reversibility` (`isReversible`, `reaso
 `notRestorable` (attributes whose old value is not saved; identity only). The preview also has `snapshotError`, the result
 `snapshotId`. An install lists `snapshots`, one per installed blueprint it changed. All members are additive.
 
+A preview runs under the time limit of runtime queries. When only the planning of the backup exceeds it, the preview answers
+with `snapshotError`; the update has no such limit and may still succeed, so repeat it without `AllowWithout` first.
+
 ## Reading
 
 | Endpoint | Answer |
@@ -92,6 +94,7 @@ Values are text as in the preview: scalars verbatim, records and lists as JSON.
 - The read filter of the caller's queries (data permissions, default reader rule) decides per CK type. An entity whose type
   the caller may not read in full shows only type, id and action (`isHidden`), and associations to such a type are left out.
   `isIncomplete` and `hiddenEntityCount` cover the whole snapshot, so a page never looks complete when it is not.
+- The verdict names an archive (`ArchiveChange`) only to a caller who may read every archive type; others see the cause alone.
 - A JSON text in an ordinary string attribute is shown to a caller who can read the attribute; the preview shortens it.
 - Neither log nor error text contains saved values. Answers are not cached (`no-store`).
 - There is no write endpoint, and GraphQL neither returns `snapshotJson` nor writes the type.

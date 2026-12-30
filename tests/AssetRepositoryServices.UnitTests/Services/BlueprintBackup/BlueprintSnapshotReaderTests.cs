@@ -257,6 +257,70 @@ public class BlueprintSnapshotReaderTests
         snapshot.EntityCount.Should().Be(3);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(OtherType, true)]
+    [InlineData("System.StreamData/RawArchive", false)]
+    public async Task AVerdict_NamesAnArchiveOnlyToACallerWhoMayReadArchives(string? denied, bool named)
+    {
+        GivenArchiveTypes("Archive", "RawArchive");
+        if (denied != null)
+        {
+            GivenTheCallerMayNotRead(denied);
+        }
+
+        await AssertArchiveNamedAsync(named);
+    }
+
+    [Fact]
+    public async Task AVerdict_DoesNotNameAnArchive_WhenNoArchiveTypeIsKnown()
+    {
+        GivenTheCallerMayNotRead(OtherType);
+
+        await AssertArchiveNamedAsync(false);
+    }
+
+    private async Task AssertArchiveNamedAsync(bool named)
+    {
+        var stored = new BlueprintSnapshot
+        {
+            Id = "s1", BlueprintName = "Shop",
+            Reversibility = new BlueprintReversibility
+            {
+                Reasons =
+                [
+                    new BlueprintIrreversibleReason
+                        { Cause = BlueprintIrreversibleCause.ArchiveChange, Subject = Marker, Message = $"archive '{Marker}'" },
+                    new BlueprintIrreversibleReason { Cause = BlueprintIrreversibleCause.CkMigration, Subject = "Test", Message = "m" }
+                ]
+            }
+        };
+        A.CallTo(() => _store.GetAsync(TenantId, "s1", A<CancellationToken>._)).Returns(stored);
+        A.CallTo(() => _store.ListAsync(TenantId, null, A<CancellationToken>._)).Returns(new List<BlueprintSnapshot> { stored });
+        var caller = RtSecurityContext.ForUser("u", []);
+
+        var reader = CreateReader();
+        var listed = (await reader.ListAsync(TenantId, null, caller, Ct)).Should().ContainSingle().Subject;
+        BlueprintSnapshotDto read = (await reader.GetAsync(TenantId, "s1", caller, 0, 100, Ct))!;
+
+        foreach (var snapshot in new[] { listed, read })
+        {
+            snapshot.Reversibility.Reasons.Select(r => r.Cause).Should().Equal("ArchiveChange", "CkMigration");
+            snapshot.Reversibility.Reasons[1].Should().BeEquivalentTo(new { Subject = "Test", Message = "m" });
+            JsonSerializer.Serialize(snapshot, snapshot.GetType()).Contains(Marker).Should().Be(named);
+        }
+    }
+
+    private void GivenArchiveTypes(string baseName, params string[] derived)
+    {
+        var baseId = new CkId<CkTypeId>("System.StreamData/" + baseName);
+        A.CallTo(() => _cache.GetCkTypes(TenantId)).Returns(derived.Select(d => new CkTypeGraph(
+            new CkId<CkTypeId>("System.StreamData/" + d), false, false, false,
+            [new CkGraphTypeInheritance(new CkId<CkTypeId>("System.StreamData/" + d), baseId, 0)], null, null, [], [],
+            new Dictionary<CkId<CkAttributeId>, CkTypeAttributeGraph>(), [], new CkGraphDirectedAssociations([]), string.Empty,
+            false)).ToList());
+    }
+
     private static BlueprintSnapshotAttributeDto AssertWithheld(BlueprintSnapshotDetailsDto snapshot, string attribute)
     {
         JsonSerializer.Serialize(snapshot).Should().NotContain(Marker);

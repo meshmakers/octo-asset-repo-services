@@ -476,7 +476,8 @@ public class BlueprintsController : ControllerBase
             }
 
             // A read-only preview keeps the runtime query time limit; a time-out is rethrown below and
-            // answered by RuntimeQueryTimeoutExceptionFilter (504, ASSET1008).
+            // answered by RuntimeQueryTimeoutExceptionFilter (504, ASSET1008). Only a time-out while the backup is
+            // planned is not: the engine reports it as snapshotError, and the update itself has no such limit.
             var preview = snapshotMode == BlueprintSnapshotMode.Off
                 ? await _blueprintService.PreviewUpdateAsync(tenantId, targetBlueprintId, updateMode, cancellationToken)
                 : await _blueprintService.PreviewUpdateAsync(tenantId, targetBlueprintId, updateMode,

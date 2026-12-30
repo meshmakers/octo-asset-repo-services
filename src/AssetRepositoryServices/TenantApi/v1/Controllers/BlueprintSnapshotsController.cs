@@ -55,7 +55,8 @@ public class BlueprintSnapshotsController(
     public Task<IActionResult> List([FromQuery] string? blueprintName = null,
         CancellationToken cancellationToken = default) =>
         RunAsync(async tenantId => Ok(await snapshots.ListAsync(tenantId,
-            string.IsNullOrWhiteSpace(blueprintName) ? null : blueprintName.Trim(), cancellationToken)));
+            string.IsNullOrWhiteSpace(blueprintName) ? null : blueprintName.Trim(),
+            GraphQL.Helpers.GetSecurityContext(HttpContext.User), cancellationToken)));
 
     // GET {tenantId}/v1/blueprints/snapshots/{snapshotId}?skip=&take=
     /// <summary>

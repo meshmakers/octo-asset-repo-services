@@ -275,6 +275,20 @@ public class BlueprintsMutationCkUpgradeBlockedTests
     }
 
     [Fact]
+    public async Task AnInstallThatCannotSaveTheValues_IsReportedWithItsCode()
+    {
+        var op = new OperationResult();
+        op.AddMessage(new OperationMessage(MessageLevel.Error, null, 0, "BLUEPRINT_SNAPSHOT_TOO_LARGE: larger than the limit"));
+        A.CallTo(() => _blueprintService.ApplyBlueprintAsync(TenantId, A<BlueprintId>._, A<BlueprintApplyOptions>._,
+                A<CancellationToken>._))
+            .Returns(BlueprintApplicationResult.Failed(op));
+
+        var error = (await ExecuteAsync(InstallMutation)).GetProperty("errors").EnumerateArray().Should().ContainSingle().Subject;
+
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("BLUEPRINT_SNAPSHOT_TOO_LARGE");
+    }
+
+    [Fact]
     public async Task WithoutTheAdminRole_IsForbidden_AsOneError()
     {
         var root = await ExecuteAsync(InstallMutation, withAdminRole: false);
