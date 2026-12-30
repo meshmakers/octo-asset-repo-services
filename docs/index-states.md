@@ -1,6 +1,6 @@
 ---
 description: "Declared index states: GraphQL field, REST list and library status counts that show which index of a CK type exists, failed or is missing"
-applies_to: **/CkIndexState*.cs, **/CkDeclaredIndex*.cs, **/DataTransferObjects/CkIndexStates/**
+applies_to: ["**/CkIndexState*.cs", "**/CkDeclaredIndex*.cs", "**/DataTransferObjects/CkIndexStates/**"]
 ---
 
 # Declared index states
