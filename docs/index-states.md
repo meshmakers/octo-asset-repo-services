@@ -55,10 +55,15 @@ The response has `evaluatedTypeCount`, `failedCount`, `missingCount`, `unknownCo
 logs a warning. The endpoint adds the counts (`ICkIndexStateService.AddIndexCountsAsync`); the observability sweep, which
 reads the library status of every tenant in the background, does not.
 
+Order of magnitude (local stack, 2060 types with 2430 declared indexes in 436 collections): 1.3 s for the whole tenant,
+under 2 s for the library status and for GraphQL over all types.
+
 ## Access
 
 REST needs `TenantAssetApiReadOnlyPolicy`, GraphQL the same access as the rest of `constructionKit`. The tenant gate answers
-a token of another tenant with 403 before the tenant is read. The error texts hold no entity values, for every caller: the
+a token of another tenant with 403 before the tenant is read, as for every route of this service: service tokens by
+default, user tokens with `UserTokenEnforcement=Enforce` (the code default is `LogOnly`, `docs/tenant-enforcement.md`). The
+error texts hold no entity values, for every caller: the
 engine cuts a duplicate key error at the key. Never return `CkType.IndexStates` directly, it holds the full text.
 
 Tests: `CkDeclaredIndexesTests`, `CkIndexStateServiceTests`, `TenantNotFoundGatePipelineTests`.
