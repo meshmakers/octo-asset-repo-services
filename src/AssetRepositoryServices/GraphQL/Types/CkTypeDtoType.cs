@@ -79,6 +79,12 @@ internal sealed class CkTypeDtoType : ObjectGraphType<CkTypeDto>
                 return ctx.Source.OwnerAttributePath;
             });
 
+        Field<ListGraphType<NonNullGraphType<CkDeclaredIndexDtoType>>>("declaredIndexes")
+            .Description("The indexes this type declares itself, each with its state in the database (applied, failed, " +
+                         "missing). Indexes of base types are listed at the base type. Read from the database on every " +
+                         "request. Null when the model of the type is not available.")
+            .Resolve(ctx => CkDeclaredIndexDtoType.Load(ctx, ctx.Source.CkTypeId));
+
         Connection<CkTypeAttributeDtoType>("attributes")
             .Argument<StringGraphType>(Statics.AttributeNameContainsFilterArg,
                 AssetTexts.Graphql_Type_Filter_AttributeNameContainsFilter_Description)

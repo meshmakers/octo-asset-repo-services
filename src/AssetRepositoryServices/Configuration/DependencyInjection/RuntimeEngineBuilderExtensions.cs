@@ -565,6 +565,7 @@ public static class RuntimeEngineBuilderExtensions
         // ICatalogService is, and a scope-per-sweep keeps the sweep off the request pipeline's
         // lifetimes entirely.
         builder.Services.AddTransient<ICkModelLibraryStatusService, CkModelLibraryStatusService>();
+        builder.Services.AddTransient<ICkIndexStateService, CkIndexStateService>();
         // AB#8492: validate a CK model draft without importing it (Models/ValidateCk, MCP validate_ck_model)
         builder.Services.AddTransient<Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation.ICkModelDraftValidator, Meshmakers.Octo.Backend.AssetRepositoryServices.Services.CkModelValidation.CkModelDraftValidator>();
         // AB#10950: the CK import pre-checks of Models/ImportCk|ImportFromCatalog[Batch], also answered on the bus for the

@@ -141,6 +141,7 @@ public class TenantNotFoundGatePipelineTests
         { "POST", "/{0}/v1/Models/ResolveDependenciesBatch" },
         { "POST", "/{0}/v1/Models/ResolveDependencies" },
         { "GET", "/{0}/v1/Models/LibraryStatus" },
+        { "GET", "/{0}/v1/Models/IndexStates" },
         { "POST", "/{0}/v1/Models/ImportCk" },
         { "POST", "/{0}/v1/Models/ValidateCk" },
         { "POST", "/{0}/v1/Models/ImportFromCatalog" },
@@ -195,6 +196,44 @@ public class TenantNotFoundGatePipelineTests
             Existing);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // Index states and their counts name collections, types and errors of a tenant: a token of another tenant gets
+    // nothing, and the tenant is not even resolved.
+
+    [Theory]
+    [InlineData("/{0}/v1/Models/IndexStates")]
+    [InlineData("/{0}/v1/Models/IndexStates?state=failed&state=missing")]
+    [InlineData("/{0}/v1/Models/LibraryStatus")]
+    public async Task Rest_IndexStatesOfAnotherTenant_Are403(string route)
+    {
+        await using var host = await NotFoundHost.StartAsync(UserTokenTenantEnforcementMode.Enforce);
+
+        var foreign = await host.SendRestAsync("GET", route, Existing, Other);
+
+        foreign.StatusCode.Should().Be(HttpStatusCode.Forbidden, await host.DescribeAsync(foreign));
+        A.CallTo(() => host.SystemContext.FindTenantContextAsync(A<string>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Rest_IndexStatesOfTheOwnTenant_AreReadable()
+    {
+        await using var host = await NotFoundHost.StartAsync(UserTokenTenantEnforcementMode.Enforce);
+
+        var own = await host.SendRestAsync("GET", "/{0}/v1/Models/IndexStates", Existing, Existing);
+
+        own.StatusCode.Should().Be(HttpStatusCode.OK, await host.DescribeAsync(own));
+    }
+
+    [Fact]
+    public async Task GraphQl_DeclaredIndexesOfAnotherTenant_Are403()
+    {
+        await using var host = await NotFoundHost.StartAsync(UserTokenTenantEnforcementMode.Enforce);
+
+        var response = await host.PostGraphQlAsync(Existing, Other,
+            "{ constructionKit { types { items { declaredIndexes { name errorText } } } } }");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await host.DescribeAsync(response));
     }
 
     // The actions that only enqueue a job: the missing tenant is found before anything is cached or sent.
@@ -297,6 +336,8 @@ public class TenantNotFoundGatePipelineTests
         /// <summary>The tenants a job was requested for, in order.</summary>
         public List<string> EnqueuedJobs { get; } = [];
 
+        public ISystemContext SystemContext => _app.Services.GetRequiredService<ISystemContext>();
+
         public IDistributedCacheService DistributedCache => _app.Services.GetRequiredService<IDistributedCacheService>();
 
         /// <summary>
@@ -348,7 +389,8 @@ public class TenantNotFoundGatePipelineTests
                 : TenantException.TenantDoesNotExist(tenantId);
         }
 
-        public static async Task<NotFoundHost> StartAsync()
+        public static async Task<NotFoundHost> StartAsync(
+            UserTokenTenantEnforcementMode enforcement = UserTokenTenantEnforcementMode.LogOnly)
         {
             var state = new NotFoundHostState();
             var builder = WebApplication.CreateBuilder();
@@ -357,7 +399,7 @@ public class TenantNotFoundGatePipelineTests
             // Same two calls in the same order as Program.cs; the code default (LogOnly) lets a foreign caller through
             // to the endpoint, so the 403 below is the gate's answer to the not-found, not its tenant refusal.
             builder.Services.AddOctoTenantAuthorization(o =>
-                o.UserTokenEnforcement = UserTokenTenantEnforcementMode.LogOnly);
+                o.UserTokenEnforcement = enforcement);
             builder.Services.AddOctoTenantAuthorization(builder.Configuration);
             builder.Services.AddOctoTenantIdRouteConstraint();
 
@@ -419,6 +461,7 @@ public class TenantNotFoundGatePipelineTests
                     throw new NotSupportedException("not reached in these tests");
                 });
             builder.Services.AddSingleton(libraryStatus);
+            builder.Services.AddSingleton<ICkIndexStateService, CkIndexStateService>();
 
             // ValidateCk: the real validator resolves the tenant of a readable draft outside its own catch.
             var draftValidator = A.Fake<ICkModelDraftValidator>();
@@ -546,10 +589,11 @@ public class TenantNotFoundGatePipelineTests
             }
         }
 
-        public Task<HttpResponseMessage> PostGraphQlAsync(string routeTenant, string tokenTenant)
+        public Task<HttpResponseMessage> PostGraphQlAsync(string routeTenant, string tokenTenant,
+            string query = "{ probe }")
         {
             var request = Request(HttpMethod.Post, $"/tenants/{routeTenant}/graphQl", tokenTenant);
-            request.Content = new StringContent("{\"query\":\"{ probe }\"}", Encoding.UTF8, "application/json");
+            request.Content = new StringContent($"{{\"query\":\"{query}\"}}", Encoding.UTF8, "application/json");
             return _client.SendAsync(request);
         }
 
